@@ -72,7 +72,17 @@ def quantize_path(path, model, **kwargs):
     return mxl
 
 
+# After the last note of the performance, the generation goes on until the model has written this
+# many absent notes in a row. It sometimes writes a few last notes there, if it is late.
+ABSENT_NOTES_AT_END = 16
+
+
 def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[str, torch.Tensor]:
+    """Predict the notes of a tokenized song, or of a batch of songs made with `pad_batch`.
+
+    The song is cut into chunks of `chunk` notes. Each one sees the last `overlap` notes of the
+    previous one. The result can be a few notes longer than the song.
+    """
     single_example = x['pitch'].ndim == 2
     if single_example:
         x = {k: v.unsqueeze(0) for k, v in x.items()}
@@ -80,20 +90,29 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
     if chunk <= overlap:
         raise ValueError("`chunk` must be greater than `overlap`.")
     y_full = None
+    lengths = x['pad'].sum(1)
     for i in range(0, max(x['pitch'].shape[1] - overlap, 1), chunk - overlap):
         if verbose:
             print("Infer", i, "/", x['pitch'].shape[1], end='\r')
-        x_chunk = {k: v[:, i:i + chunk] for k, v in x.items()}
+        # The shorter songs of a batch may be over
+        rows = torch.nonzero(lengths > (i + overlap if i > 0 else -1))[:, 0]
+        end = i + min(chunk, int(lengths[rows].max()) - i)
+        x_chunk = {k: v[rows, i:end] for k, v in x.items()}
         if i == 0 or overlap == 0:  # No context required
-            y_hat = model.generate(x=x_chunk, top_k=1, max_length=chunk, kv_cache=kv_cache)
+            y_hat = model.generate(x=x_chunk, top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END)
         else:
             # Keep the last 'overlap' notes of the previous chunk as context
-            y_hat_prev = {k: v[:, -overlap:] if k != 'pad' else v[:, -overlap:, 0] for k, v in y_full.items()}
+            y_hat_prev = {k: v[rows, -overlap:] if k != 'pad' else v[rows, -overlap:, 0] for k, v in y_full.items()}
             # 16-bit numbers only pay off on a GPU. On a CPU they are slower and less accurate.
             with torch.autocast("cuda") if model.device.type == "cuda" else contextlib.nullcontext():
-                y_hat = model.generate(x=x_chunk, y=y_hat_prev, top_k=1, max_length=chunk, kv_cache=kv_cache)
+                y_hat = model.generate(x=x_chunk, y=y_hat_prev, top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END)
             y_hat = {k: v[:, overlap:] for k, v in y_hat.items()}
 
+        if len(rows) < len(lengths):  # songs that are over get absent notes
+            y_all = {k: v.new_zeros((len(lengths), *v.shape[1:])) for k, v in y_hat.items()}
+            for k, v in y_hat.items():
+                y_all[k][rows] = v
+            y_hat = y_all
         if y_full is None:
             y_full = y_hat
         else:

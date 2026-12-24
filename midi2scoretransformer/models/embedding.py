@@ -138,7 +138,8 @@ class MXLEmbeddings(nn.Module):
             k: self.embeddings[k](v) for k, v in input_streams.items() if k in self.embeddings
         }
         if "pad" in input_streams:
-            output_embeds["pad"] = self.mask_embeddings(input_streams["pad"].float().unsqueeze(2))
+            pad = input_streams["pad"].to(self.mask_embeddings.weight.dtype)
+            output_embeds["pad"] = self.mask_embeddings(pad.unsqueeze(2))
         embeddings = sum(output_embeds.values())
         embeddings = self.layer_norm(embeddings)
         embeddings = self.dropout(embeddings)

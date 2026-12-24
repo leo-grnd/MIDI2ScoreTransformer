@@ -1,4 +1,7 @@
 """Generation of the notes, with a tiny random model."""
+import copy
+
+import pytest
 import torch
 from utils import infer, pad_batch
 
@@ -46,13 +49,86 @@ def test_context_is_kept(tiny_model, performance):
     assert same(a, b)
 
 
-def test_batch_gives_the_same_notes(tiny_model, performance):
-    songs = [performance(30, 1), performance(22, 2)]
+def slow(model, monkeypatch):
+    """Switch off the shortcuts, to compare with the plain computation."""
+    monkeypatch.setattr("midi2scoretransformer.models.model.StepDecoder.supports", lambda model: False)
+
+
+@pytest.mark.parametrize("notes", [1, 20, 31, 32, 33, 57, 90])
+def test_shortcuts_do_not_change_the_result(tiny_model, performance, monkeypatch, notes):
+    x = performance(notes, seed=notes)
+    fast = infer(x, tiny_model, chunk=32, overlap=8, verbose=False)
+    slow(tiny_model, monkeypatch)
+    plain = infer(x, tiny_model, chunk=32, overlap=8, verbose=False)
+    assert fast["pitch"].shape[0] >= notes and same(fast, plain)
+
+
+def test_logits_are_equal_with_padding(tiny_model, performance):
+    # In double precision, two equal computations agree much better than in 32-bit
+    double_model = copy.deepcopy(tiny_model).double()
+    from midi2scoretransformer.models.decoding import StepDecoder
+    from midi2scoretransformer.models.model import STREAMS
+
+    x = pad_batch([{k: v[None] for k, v in performance(n, n).items()} for n in (24, 15)])
+    y = tiny_model.generate(x, max_length=24, kv_cache=True)
+    x, y = ({k: v.double() for k, v in streams.items()} for streams in (x, y))
+    y["pad"] = y["pad"][..., 0].long()
+    classes = {k: y[k].shape[-1] for k in STREAMS}
+    states = double_model.forward_enc(x, x["pad"])
+    # Everything at once, with the plain computation. The first step sees no note.
+    start = {k: torch.cat([torch.zeros_like(v[:, :1]), v], dim=1) for k, v in y.items()}
+    expected = double_model.forward_dec({k: torch.roll(v, -1, 1) for k, v in start.items()}, states, x["pad"])
+
+    decoder = StepDecoder(double_model, classes, states, x["pad"], 25)
+    steps = [decoder.first({k: v[:, :1] for k, v in start.items()})]
+    for t in range(24):
+        note = {k: y[k][:, t].argmax(-1) for k in STREAMS}
+        steps.append(decoder.next(note | {"pad": y["pad"][:, t]}))
+    for k in expected:
+        result = torch.stack([s[k] for s in steps], dim=1)
+        assert torch.allclose(result, expected[k], rtol=0, atol=1e-11), k
+
+
+@pytest.mark.parametrize("shortcuts", [True, False])
+def test_batch_gives_the_same_notes(tiny_model, performance, monkeypatch, shortcuts):
+    if not shortcuts:
+        slow(tiny_model, monkeypatch)
+    # The songs end in different blocks, and one of them fits in the context of the next block
+    songs = [performance(n, n) for n in (75, 30, 22, 53)]
     batch = infer(pad_batch([{k: v[None] for k, v in s.items()} for s in songs]), tiny_model, chunk=32, overlap=8, verbose=False)
     for i, s in enumerate(songs):
         n = len(s["pitch"])
         alone = infer(s, tiny_model, chunk=32, overlap=8, verbose=False)
         assert same({k: v[i, :n] for k, v in batch.items()}, {k: v[:n] for k, v in alone.items()})
+
+
+class Script:
+    """A model that writes a known series of present (1) and absent (0) notes."""
+
+    def __init__(self, pattern):
+        self.pattern, self.calls = pattern, 0
+
+    def __call__(self, logits, *args):
+        note = {k: torch.zeros(1, dtype=torch.long) for k in logits}
+        note["pad"][:] = self.pattern[self.calls] if self.calls < len(self.pattern) else 0
+        self.calls += 1
+        return note
+
+
+def test_late_notes_are_kept_then_generation_stops(tiny_model, performance, monkeypatch):
+    # 10 notes were played. An absent note in the middle does not stop the generation, and
+    # neither do the notes that come late.
+    script = Script([1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 1])
+    monkeypatch.setattr(tiny_model, "_choose_note", script)
+    x = {k: v[None] for k, v in performance(10).items()}
+    y = tiny_model.generate(x, max_length=200, kv_cache=True, stop=4)
+    assert script.calls == 13 + 4
+    assert y["pad"][0, :, 0].tolist() == script.pattern + [0] * 4
+
+
+def test_without_stop_the_length_is_the_requested_one(tiny_model, performance):
+    x = {k: v[None] for k, v in performance(5).items()}
+    assert tiny_model.generate(x, max_length=40, kv_cache=True)["pitch"].shape == (1, 40, 128)
 
 
 def test_impossible_accidentals_are_never_written(tiny_model, performance):
