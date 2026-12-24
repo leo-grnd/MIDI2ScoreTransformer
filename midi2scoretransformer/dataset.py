@@ -19,9 +19,9 @@ import torch
 from music21 import key, pitch
 from torch.utils.data import Dataset
 
-from constants import SKIP, TEST_PIECE_IDS, TO_IGNORE_INDICES
-from utils import cat_dict, cut_pad
-from tokenizer import MultistreamTokenizer
+from midi2scoretransformer.constants import SKIP, TEST_PIECE_IDS, TO_IGNORE_INDICES
+from midi2scoretransformer.utils import cat_dict, cut_pad
+from midi2scoretransformer.tokenizer import MultistreamTokenizer
 
 
 class ASAPDataset(Dataset):

@@ -1,6 +1,3 @@
-from transformers import RoFormerConfig
-
-
 # TODO: Make this single source of truth
 FEATURES = {
     "onset": {'vocab_size': 200, 'loss_weight': 1.0, 'ignore_index': -100, 'min': 0, 'max': 8, 'step_size': 1/24},
@@ -19,7 +16,36 @@ FEATURES = {
     "hand": {'vocab_size': 3, 'loss_weight': 0.25, 'ignore_index': 2, 'min': 0, 'max': 2},
 }
 
-class MyModelConfig(RoFormerConfig):
+# General settings, with the names and default values of `RoFormerConfig` in Hugging Face
+# Transformers, so that settings saved with that library can still be read.
+GENERAL_SETTINGS = dict(
+    vocab_size=50000,
+    embedding_size=None,
+    hidden_size=768,
+    num_hidden_layers=12,
+    num_attention_heads=12,
+    intermediate_size=3072,
+    hidden_act="gelu",
+    hidden_dropout_prob=0.1,
+    attention_probs_dropout_prob=0.1,
+    max_position_embeddings=1536,
+    type_vocab_size=2,
+    initializer_range=0.02,
+    layer_norm_eps=1e-12,
+    pad_token_id=0,
+    rotary_value=False,
+    use_cache=True,
+    is_decoder=False,
+    add_cross_attention=False,
+    output_attentions=False,
+    output_hidden_states=False,
+    return_dict=True,
+)
+
+
+class MyModelConfig:
+    """Settings of the encoder or of the decoder."""
+
     def __init__(
         self,
         input_streams=4,
@@ -46,7 +72,10 @@ class MyModelConfig(RoFormerConfig):
         bias=True,
         **kwargs,
     ):
-        super().__init__(**kwargs)
+        for name, value in {**GENERAL_SETTINGS, **kwargs}.items():
+            setattr(self, name, value)
+        if self.embedding_size is None:
+            self.embedding_size = self.hidden_size
         self.input_streams = input_streams
         self.in_onset_vocab_size = in_onset_vocab_size
         self.in_duration_vocab_size = in_duration_vocab_size
@@ -86,3 +115,7 @@ class MyModelConfig(RoFormerConfig):
         self.positional_encoding = positional_encoding
         self.conditional_sampling = conditional_sampling
         self.bias = bias
+
+    @property
+    def use_return_dict(self) -> bool:
+        return self.return_dict

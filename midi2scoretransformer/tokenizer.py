@@ -22,7 +22,7 @@ from music21 import (
 
 from music21.common.numberTools import opFrac
 from music21.midi.translate import prepareStreamForMidi
-from score_utils import realize_spanners
+from midi2scoretransformer.score_utils import realize_spanners
 
 
 class Downbeat:
@@ -44,7 +44,7 @@ PARAMS = {
 class MultistreamTokenizer:
     @staticmethod
     def midi_to_list(midi_path: str) -> List[pretty_midi.Note]:
-        """Converts a MIDI file to a list of notes.
+        """Converts a MIDI file to a list of notes. Drum tracks are ignored.
         Used during preprocessing.
 
         Parameters
@@ -58,7 +58,7 @@ class MultistreamTokenizer:
         """
         midi = pretty_midi.PrettyMIDI(midi_path)
         return sorted(
-            [n for ins in midi.instruments for n in ins.notes],
+            [n for ins in midi.instruments if not ins.is_drum for n in ins.notes],
             key=lambda n: (n.start, n.pitch, n.end - n.start),
         )
 
@@ -139,6 +139,8 @@ class MultistreamTokenizer:
             A dict of tensors that represent token streams.
         """
         midi_streams = MultistreamTokenizer.parse_midi(midi_path)
+        if len(midi_streams["pitch"]) == 0:
+            raise ValueError(f"{midi_path} contains no notes (drum tracks are ignored)")
         return MultistreamTokenizer.bucket_midi(midi_streams)
 
     @staticmethod

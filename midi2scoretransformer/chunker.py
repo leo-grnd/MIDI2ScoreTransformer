@@ -9,15 +9,12 @@ The resulting chunks are saved as JSON files next to the performance-MIDI files.
 
 import json
 import os
-import sys
-
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pretty_midi
 from joblib import Parallel, delayed
 
-from dataset import ASAPDataset
-from tokenizer import MultistreamTokenizer
+from midi2scoretransformer.dataset import ASAPDataset
+from midi2scoretransformer.tokenizer import MultistreamTokenizer
 
 
 def make_measures(midi, midi_score, mxl, annots, swap=True):

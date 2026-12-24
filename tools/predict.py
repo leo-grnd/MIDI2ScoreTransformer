@@ -39,6 +39,7 @@ def main():
     parser.add_argument("--data", default=DATA)
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--threads", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=42, help="only matters for old versions, which choose at random")
     parser.add_argument("--part", default="1/1", help="run only a part of the batches, for example 2/3")
     parser.add_argument("--full-precision", action="store_true", help="switch off the 16-bit mode of old versions")
     parser.add_argument("--options", default="{}", help="other options of `infer`, as JSON")
@@ -53,7 +54,7 @@ def main():
         torch.set_num_threads(args.threads)
     if args.full_precision:
         torch.autocast = lambda *a, **k: contextlib.nullcontext()
-    torch.manual_seed(42)
+    torch.manual_seed(args.seed)
 
     pieces = list_pieces(args.split, args.data)
     for p in pieces:

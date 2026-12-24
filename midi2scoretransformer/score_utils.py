@@ -7,7 +7,7 @@ import tempfile
 
 from music21 import chord, expressions, key, note, stream
 
-from constants import LD_PATH, MUSESCORE_PATH
+from midi2scoretransformer.constants import LD_PATH, MUSESCORE_PATH
 
 
 def realize_spanners(s):

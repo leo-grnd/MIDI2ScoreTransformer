@@ -14,14 +14,15 @@ from typing import Dict, Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from transformers import RoFormerModel as RoFormerModelBase
-from transformers.modeling_outputs import \
+
+from midi2scoretransformer.models.embedding import MIDIEmbeddings, MXLEmbeddings, MXLUnembeddings
+from midi2scoretransformer.models.model import BaseModel
+from midi2scoretransformer.models.roformer_base import \
     BaseModelOutputWithPastAndCrossAttentions
-from transformers.models.roformer.modeling_roformer import (RoFormerAttention,
-                                                            RoFormerEncoder,
-                                                            RoFormerLayer)
-from models.embedding import MIDIEmbeddings, MXLEmbeddings, MXLUnembeddings
-from models.model import BaseModel
+from midi2scoretransformer.models.roformer_base import (RoFormerAttention,
+                                                        RoFormerEncoder,
+                                                        RoFormerLayer)
+from midi2scoretransformer.models.roformer_base import RoFormerModel as RoFormerModelBase
 
 
 class CustomRoFormerSelfAttention(nn.Module):
@@ -367,7 +368,6 @@ class RoFormerModel(RoFormerModelBase):
     def __init__(self, config):
         super().__init__(config)
         self.encoder = CustomRoFormerEncoder(config)
-        del self.embeddings
 
 
 class Roformer(BaseModel):
@@ -402,9 +402,6 @@ class Roformer(BaseModel):
         encoder_extended_attention_mask = None
 
         embedding_output = self.embeddings_enc(input_streams)
-
-        if hasattr(self, "embeddings_project"):
-            embedding_output = self.encoder.embeddings_project(embedding_output)
 
         encoder_outputs = self.encoder.encoder(
             embedding_output,

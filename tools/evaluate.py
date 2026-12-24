@@ -4,7 +4,8 @@
     python tools/evaluate.py local/predictions/current --split validation --against local/predictions/reference
 
 Results and MusicXML files are saved next to the predictions. Averages are per piece, then over pieces, so that
-a piece with many performances does not weigh more. `--per-performance` averages like the paper.
+a piece with many performances does not weigh more. `--per-performance` averages like the
+paper, which leaves out the performances where no grace note, staccato or trill was found.
 """
 import argparse
 import json
@@ -71,7 +72,19 @@ def evaluate_one(package, predictions, piece, full):
     return piece["name"], result
 
 
+def _total(results, measure):
+    groups = {}
+    for r in results.values():
+        groups.setdefault(r["piece"], []).append(r[measure])
+    return sum(float(np.mean(v)) for v in groups.values())
+
+
 def average(results, measure, per_performance=False):
+    if measure.endswith("F1") and not per_performance:
+        # The F1 of a performance is undefined as long as nothing is found, so that finding a
+        # first trill can lower the average. The counts of the pieces are added up instead.
+        right, invented, missed = (_total(results, measure[:-2] + k) for k in ("TP", "FP", "FN"))
+        return 2 * right / (2 * right + invented + missed) if right + missed else float("nan")
     groups = {}
     for name, r in results.items():
         if r.get(measure) is not None:

@@ -1,19 +1,10 @@
 """Generation of the notes, with a tiny random model."""
-import pytest
 import torch
 from utils import infer, pad_batch
 
 
 def same(a, b):
     return all(torch.equal(a[k].argmax(-1) if k != "pad" else a[k], b[k].argmax(-1) if k != "pad" else b[k]) for k in a)
-
-
-@pytest.fixture(autouse=True)
-def full_precision(monkeypatch):
-    """Rounding to 16 bits creates ties, and the choice between them is random."""
-    import contextlib
-
-    monkeypatch.setattr(torch, "autocast", lambda *a, **k: contextlib.nullcontext())
 
 
 def test_cache_does_not_change_the_result(tiny_model, performance):
@@ -28,6 +19,23 @@ def test_result_is_repeatable(tiny_model, performance):
     a = infer(x, tiny_model, overlap=8, chunk=32, verbose=False)
     b = infer(x, tiny_model, overlap=8, chunk=32, verbose=False)
     assert a["pitch"].shape[0] >= 70 and same(a, b)
+
+
+def test_no_random_choice_between_equal_values(tiny_model, performance, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("the greedy choice must not draw at random")
+
+    monkeypatch.setattr(torch, "multinomial", refuse)
+    infer(performance(20), tiny_model, overlap=4, chunk=12, verbose=False)
+
+
+def test_sampling_is_still_possible(tiny_model, performance):
+    x = {k: v[None] for k, v in performance(30).items()}
+    torch.manual_seed(1)
+    a = tiny_model.generate(x, max_length=30, top_k=5, temperature=2.0, kv_cache=True)
+    b = tiny_model.generate(x, max_length=30, top_k=None, temperature=2.0, kv_cache=True)
+    greedy = tiny_model.generate(x, max_length=30, top_k=1, kv_cache=True)
+    assert not same(a, greedy) and not same(b, greedy)
 
 
 def test_context_is_kept(tiny_model, performance):

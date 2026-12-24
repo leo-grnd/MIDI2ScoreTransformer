@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "midi2scoretransformer"
+version = "0.1.0"
+description = "End-to-end piano performance-MIDI to score conversion with Transformers (ISMIR 2024)"
+readme = "README.md"
+requires-python = ">=3.10"
+# What is needed to convert a MIDI file into a score
+dependencies = [
+    "numpy",
+    "pretty_midi>=0.2.10",
+    "torch>=2.6.0",
+    "music21 @ https://github.com/TimFelixBeyer/music21/archive/0ed70bb38f2017dc04cb19aada24e88a141517e2.zip",
+]
+
+[project.optional-dependencies]
+# To prepare the datasets
+data = ["joblib>=1.3.1", "pandas>=2.0.0", "tqdm"]
+# To evaluate the model
+eval = [
+    "midi2scoretransformer[data]",
+    "beautifulsoup4",
+    "lxml",
+    "numba>=0.53.1",
+    "psutil",
+    "resvg-py",
+    "verovio",
+    "score_transformer @ https://github.com/TimFelixBeyer/ScoreTransformer/archive/934a228ee33e5731dde6c7b22a2cf13a0825b18f.zip",
+]
+test = ["pytest"]
+
+[project.scripts]
+midi2score = "midi2scoretransformer.convert:main"
+
+[project.urls]
+Paper = "https://arxiv.org/abs/2410.00210"
+
+[tool.setuptools.packages.find]
+include = ["midi2scoretransformer*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

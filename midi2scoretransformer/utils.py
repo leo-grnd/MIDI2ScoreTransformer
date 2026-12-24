@@ -1,17 +1,21 @@
-"""Utilities for inference, including batched and chunked inference and postprocessing."""
+"""Utilities for inference, including batched and chunked inference and postprocessing.
+
+The packages `muster` and `score_transformer` are only needed to evaluate a score.
+"""
+import contextlib
 import warnings
 
 import torch
-from muster import muster
-from score_transformer import score_similarity
 
-from tokenizer import MultistreamTokenizer
-from score_utils import postprocess_score
+from midi2scoretransformer.score_utils import postprocess_score
+from midi2scoretransformer.tokenizer import MultistreamTokenizer
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 def eval(y_hat, gt_mxl_path: str) -> dict[str, dict[str, float]|None]:
+    from muster import muster
+
     mxl = MultistreamTokenizer.detokenize_mxl(y_hat)
     mxl = postprocess_score(mxl, inPlace=True)
 
@@ -42,6 +46,8 @@ def score_similarity_normalized(est, gt, full=False):
             "StaffAssignment": None,
             "Voice": None,
         }
+    from score_transformer import score_similarity
+
     sim = score_similarity(est, gt, full=full)
     new_sim = {}
     for k, v in sim.items():
@@ -83,7 +89,8 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
         else:
             # Keep the last 'overlap' notes of the previous chunk as context
             y_hat_prev = {k: v[:, -overlap:] if k != 'pad' else v[:, -overlap:, 0] for k, v in y_full.items()}
-            with torch.autocast(device_type=device):
+            # 16-bit numbers only pay off on a GPU. On a CPU they are slower and less accurate.
+            with torch.autocast("cuda") if model.device.type == "cuda" else contextlib.nullcontext():
                 y_hat = model.generate(x=x_chunk, y=y_hat_prev, top_k=1, max_length=chunk, kv_cache=kv_cache)
             y_hat = {k: v[:, overlap:] for k, v in y_hat.items()}
 

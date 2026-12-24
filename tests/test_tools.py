@@ -28,6 +28,19 @@ def test_a_single_changed_value_is_detected(tmp_path):
     assert not compare_predictions(tmp_path / "a", tmp_path / "b")
 
 
+def test_finding_one_more_trill_never_lowers_the_score():
+    from evaluate import average
+
+    def result(piece, right, invented, missed):
+        f1 = 2 * right / (2 * right + invented + missed) if right else None
+        return {"piece": piece, "sim.TrillTP": right, "sim.TrillFP": invented, "sim.TrillFN": missed, "sim.TrillF1": f1}
+
+    before = {"a": result("x", 4, 0, 1), "b": result("y", 0, 0, 5)}
+    after = {"a": result("x", 4, 0, 1), "b": result("y", 1, 0, 4)}
+    assert average(after, "sim.TrillF1") > average(before, "sim.TrillF1")
+    assert average(after, "sim.TrillF1", per_performance=True) < average(before, "sim.TrillF1", per_performance=True)
+
+
 def test_nothing_to_compare_is_not_a_success(tmp_path):
     assert not compare_predictions(tmp_path, tmp_path)
 

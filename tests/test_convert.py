@@ -1,0 +1,78 @@
+"""The midi2score command."""
+from pathlib import Path
+
+import pretty_midi
+import pytest
+from check_score import read_measures
+from midi2scoretransformer import convert
+from test_model import checkpoint  # noqa: F401
+
+
+def write_midi(path, notes=20, drums=False):
+    midi = pretty_midi.PrettyMIDI()
+    piano = pretty_midi.Instrument(0, is_drum=drums)
+    piano.notes = [pretty_midi.Note(80, 50 + i, i / 4, i / 4 + 0.2) for i in range(notes)]
+    midi.instruments.append(piano)
+    midi.write(str(path))
+    return str(path)
+
+
+@pytest.fixture
+def run(checkpoint, monkeypatch):  # noqa: F811
+    return lambda *args: convert.main([*map(str, args), "-m", str(checkpoint)])
+
+
+def notes_in(path):
+    return sum(n["step"] is not None for m in read_measures(path) for n in m["notes"])
+
+
+def test_one_file(run, tmp_path, capsys):
+    song = write_midi(tmp_path / "song.mid")
+    run(song)
+    assert notes_in(tmp_path / "song.musicxml") > 0
+    assert "song.musicxml" in capsys.readouterr().out
+    run(song, "-o", tmp_path / "new" / "other.xml", "-q")
+    assert notes_in(tmp_path / "new" / "other.xml") == notes_in(tmp_path / "song.musicxml")
+    assert capsys.readouterr().out == ""
+
+
+def test_a_damaged_file_does_not_stop_the_others(run, tmp_path, capsys):
+    (tmp_path / "broken.mid").write_bytes(b"this is not a MIDI file")
+    files = [tmp_path / "broken.mid", write_midi(tmp_path / "empty.mid", 0), write_midi(tmp_path / "drums.mid", 5, True)]
+    good = write_midi(tmp_path / "good.mid")
+    with pytest.raises(SystemExit) as stop:
+        run(*files, good, "-o", tmp_path / "scores")
+    assert stop.value.code == 1
+    assert [p.name for p in (tmp_path / "scores").iterdir()] == ["good.musicxml"]
+    errors = capsys.readouterr().err
+    assert "broken.mid could not be converted" in errors and errors.count("contains no notes") == 2
+
+
+def test_existing_scores_are_kept(run, tmp_path):
+    song = write_midi(tmp_path / "song.mid")
+    (tmp_path / "song.musicxml").write_text("corrected by hand")
+    with pytest.raises(SystemExit, match="already exists"):
+        run(song)
+    assert (tmp_path / "song.musicxml").read_text() == "corrected by hand"
+    run(song, "--overwrite")
+    assert notes_in(tmp_path / "song.musicxml") > 0
+
+
+def test_clear_messages(tmp_path):
+    song = write_midi(tmp_path / "song.mid")
+    with pytest.raises(SystemExit, match="weights were not found"):
+        convert.main([song, "-m", str(tmp_path / "none.ckpt")])
+
+
+def test_missing_midi_file(run, tmp_path):
+    with pytest.raises(SystemExit, match="does not exist"):
+        run(tmp_path / "none.mid")
+
+
+def test_output_paths():
+    a, b = Path("x/a.mid"), Path("y/b.mid")
+    assert convert.output_paths([a, b], None) == [Path("x/a.musicxml"), Path("y/b.musicxml")]
+    assert convert.output_paths([a], Path("out.xml")) == [Path("out.xml")]
+    assert convert.output_paths([a], Path("folder")) == [Path("folder/a.musicxml")]
+    with pytest.raises(ValueError, match="same name"):
+        convert.output_paths([a, Path("y/a.mid")], Path("folder"))

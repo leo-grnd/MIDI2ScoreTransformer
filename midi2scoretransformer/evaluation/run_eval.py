@@ -1,24 +1,18 @@
 """Given a path to a model checkpoint and a dataset split ('test', 'train', 'validation', 'all'),
 compute all metrics."""
 
-"""Evaluate the model end-to-end on the full songs.
-Note that predictions are cached, so if you want to re-run the evaluation from scratch,
-use the --nocache flag.
-"""
+"""Evaluate the model end-to-end on the full songs."""
 import argparse
 import os
-import sys
 
 import torch
 from joblib import Parallel, delayed
 from tqdm import tqdm
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from dataset import ASAPDataset
-from models.roformer import Roformer
-from tokenizer import MultistreamTokenizer
-from utils import eval, infer, pad_batch
+from midi2scoretransformer.dataset import ASAPDataset
+from midi2scoretransformer.models.roformer import Roformer
+from midi2scoretransformer.tokenizer import MultistreamTokenizer
+from midi2scoretransformer.utils import eval, infer, pad_batch
 
 device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
@@ -41,8 +35,7 @@ if __name__ == '__main__':
         score_path = os.path.dirname(sample_path) + "/xml_score.musicxml"
         paths.append((sample_path, score_path))
 
-    from lightning.pytorch import seed_everything
-    seed_everything(42, workers=True)
+    torch.manual_seed(42)
     print("Load + Tokenize all songs")
     inputs = []
     lengths = []

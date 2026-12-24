@@ -2,18 +2,54 @@
 Code for the ISMIR 2024 paper ["End-to-end Piano Performance-MIDI to Score Conversion with Transformers"](https://arxiv.org/abs/2410.00210)
 
 ## Installation
-The code is written in Python 3.11 and relies on the following packages
-- everything mentioned in `requirements.txt`
-- `MuseScore`: https://github.com/musescore/MuseScore (depending on your platform, please adjust the path in `constants.py`)
+Python 3.10 or newer is required. Download or clone this repository, then run in its folder:
 
+```bash
+pip install .
+```
 
-Due to delays and difficulties merging changes with upstream versions, we currently require installing custom versions of the following packages (will be done automatically with `requirements.txt`):
+This installs what is needed to convert MIDI files, including a [custom version of `music21`](https://github.com/TimFelixBeyer/music21), which fixes tie-stripping and contains various other tweaks. No other program is needed.
 
-- `music21`: https://github.com/TimFelixBeyer/music21 (fixes tie-stripping and contains various other tweaks)
-- `score_transformer`: https://github.com/TimFelixBeyer/ScoreTransformer (for score_similarity metrics and tokenization comparisons)
+Then download `MIDI2ScoreTF.ckpt` from the ['Releases' section](https://github.com/TimFelixBeyer/MIDI2ScoreTransformer/releases) and place it where you like.
 
-In addition, you must manually clone and install this package:
-- `muster`: https://github.com/TimFelixBeyer/amtevaluation.github.io (fixes various memory leak issues of the original version)
+## Usage
+
+```bash
+midi2score song.mid --model MIDI2ScoreTF.ckpt
+```
+
+This writes `song.musicxml` next to the MIDI file. It can be opened with MuseScore and most other notation programs.
+
+| Option | Meaning |
+|---|---|
+| `-o score.musicxml` | Where to write the score. With several MIDI files, the folder to write to |
+| `-m`, `--model` | Path to the weights. By default, `MIDI2ScoreTF.ckpt` in the current folder |
+| `--device` | `cpu`, `cuda` or `mps`. By default, `cuda` if there is one, otherwise `cpu` |
+| `--overwrite` | Replace scores that already exist |
+| `-q`, `--quiet` | Do not show the progress |
+
+From Python:
+
+```python
+from midi2scoretransformer.models.roformer import Roformer
+from midi2scoretransformer.utils import quantize_path
+
+model = Roformer.load_from_checkpoint("MIDI2ScoreTF.ckpt").eval()
+score = quantize_path("song.mid", model)
+score.write("musicxml", "song.musicxml", makeNotation=False)
+```
+
+The input should be a piano performance. Drum tracks are ignored.
+
+## Evaluation and training
+These parts need more packages:
+
+```bash
+pip install -r requirements.txt
+```
+
+- [`score_transformer`](https://github.com/TimFelixBeyer/ScoreTransformer) is installed for the score similarity metrics.
+- [`muster`](https://github.com/TimFelixBeyer/amtevaluation.github.io) (fixes various memory leak issues of the original version) is compiled during the installation, which needs `sh` and `g++`. On Windows, download it, copy its `muster` folder into the `tools` folder of this repository, then run `pip install ziglang` and `python tools/scoring.py --compile`.
 
 ### Datasets
 Please use this version of the ASAP-Dataset as it contains some fixes.
@@ -30,11 +66,15 @@ data
 └── asap-dataset
 ```
 
-### Setup (Inference)
-1. Download the `MIDI2ScoreTF.ckpt` from GitHub ('Releases' section) and place it where you like.
+### Evaluation
+1. In the `midi2scoretransformer` folder, run `python evaluation/run_eval.py --split test --model path/to/MIDI2ScoreTF.ckpt`.
 
+The scripts in `tools` do the same in separate steps, show which mistakes are made, and also work on Windows. Each one explains its options at the top of the file.
 
 ### Setup (Training)
-1. Run `dataset.py` to preprocess the datasets and populate the cache.
-2. Run `chunker.py` to create the beat-aligned chunks.
+1. In the `midi2scoretransformer` folder, run `python dataset.py` to preprocess the datasets and populate the cache.
+2. Run `python chunker.py` to create the beat-aligned chunks.
 3. More instructions to follow
+
+### Tests
+`pytest` runs the tests. They need neither the weights nor the datasets.

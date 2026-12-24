@@ -1,10 +1,17 @@
 """Base model class for the PM2S Transformer model."""
 from typing import Dict
-import pytorch_lightning as pl
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
-class BaseModel(pl.LightningModule):
+from midi2scoretransformer.config import MyModelConfig
+
+class BaseModel(nn.Module):
+    """Encoder and decoder settings, loading of the weights and generation.
+
+    To train with Lightning, inherit from both classes:
+    `class Training(Roformer, LightningModule)`.
+    """
     def __init__(
         self, enc_configuration=None, dec_configuration=None, hyperparameters=None
     ):
@@ -12,7 +19,38 @@ class BaseModel(pl.LightningModule):
         self.enc_config = enc_configuration
         self.dec_config = dec_configuration
         self.hyperparameters = hyperparameters
-        self.save_hyperparameters()
+
+    @property
+    def device(self) -> torch.device:
+        return next(self.parameters()).device
+
+    @classmethod
+    def load_from_checkpoint(cls, checkpoint_path, map_location=None, strict=True, weights_only=True, **kwargs):
+        """Load a model from a checkpoint written by Lightning.
+
+        Only the weights are read, not the state of the optimizer, which takes most of the
+        file. The file is opened in the safe mode of PyTorch, which refuses anything but
+        tensors, plain values and `MyModelConfig`, so that it can not run code. This is not
+        optional: `weights_only` is only there for scripts that already give it.
+
+        Parameters
+        ----------
+        checkpoint_path : str
+            Path to the checkpoint.
+        map_location : str | torch.device | None
+            Device to put the model on, by default the CPU.
+        strict : bool
+            Whether the weights must match the model exactly.
+        kwargs
+            Replace settings saved in the file, such as `hyperparameters`.
+        """
+        # The settings carry the name that their module had when the model was trained
+        allowed = [(MyModelConfig, "config.MyModelConfig"), MyModelConfig]
+        with torch.serialization.safe_globals(allowed):
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", mmap=True, weights_only=True)
+        model = cls(**{**checkpoint["hyper_parameters"], **kwargs})
+        model.load_state_dict(checkpoint["state_dict"], strict=strict)
+        return model if map_location is None else model.to(map_location)
 
     def forward(
         self,
@@ -132,24 +170,25 @@ class BaseModel(pl.LightningModule):
                         predicted_pitch = y["pitch"][i, -1].argmax()
                         options = impossible_accidentals[predicted_pitch.item() % 12] + never_allowed
                         logits[i, options] = float("-inf")
-                # optionally crop the logits to only the top k options
-                if top_k is not None:
-                    v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                    logits[logits < v[:, [-1]]] = -float("Inf")
-                # apply softmax to convert logits to (normalized) probabilities
-                probs = (
-                    F.softmax(logits, dim=-1)
-                    if k != "pad"
-                    else torch.cat([1 - F.sigmoid(logits), F.sigmoid(logits)], dim=-1)
-                )
-                # Greedy decoding (equivalent to argmax for topk = 1)
-                next_token = torch.multinomial(probs, num_samples=1)  # 633 tok/s
-                # sample from the distribution
-                # next_token = torch.searchsorted(torch.cumsum(probs, dim=-1), torch.rand((B, 1)).to(probs.device)) # 660 tok/s
                 if k == "pad":  # special case + NO ARGMAX sampling
+                    probs = torch.cat([1 - F.sigmoid(logits), F.sigmoid(logits)], dim=-1)
                     next_token = probs.argmax(-1, keepdim=True)
                     y[k] = torch.cat([y[k], next_token], dim=1)
                 else:
+                    if top_k == 1:
+                        # Greedy decoding. Sampling would choose at random between equal
+                        # logits, so the result would change from one run to the next.
+                        next_token = logits.argmax(-1, keepdim=True)
+                    else:
+                        # optionally crop the logits to only the top k options
+                        if top_k is not None:
+                            v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+                            logits[logits < v[:, [-1]]] = -float("Inf")
+                        # apply softmax to convert logits to (normalized) probabilities
+                        probs = F.softmax(logits, dim=-1)
+                        # sample from the distribution
+                        next_token = torch.multinomial(probs, num_samples=1)  # 633 tok/s
+                        # next_token = torch.searchsorted(torch.cumsum(probs, dim=-1), torch.rand((B, 1)).to(probs.device)) # 660 tok/s
                     # Token back to one-hot
                     next_token = F.one_hot(
                         next_token, num_classes=y_pred[k].shape[-1]
