@@ -81,6 +81,55 @@ def test_a_damaged_file_does_not_stop_the_others(run, tmp_path, capsys):
     assert "broken.mid could not be converted" in errors and errors.count("contains no notes") == 2
 
 
+def test_python_function(checkpoint, tmp_path):  # noqa: F811
+    from midi2scoretransformer import convert_file, load_model
+
+    model = load_model(checkpoint, "cpu")
+    song = write_midi(tmp_path / "song.mid", 40)
+    calls = []
+    score = convert_file(song, tmp_path / "scores" / "song.musicxml", model, fast=True, progress=lambda *x: calls.append(x))
+    assert calls == [(i, 40) for i in range(1, 41)]
+    assert notes_in(tmp_path / "scores" / "song.musicxml") > 0
+    assert score.metadata.title == "song"
+    # Without a path, nothing is written
+    before = set(tmp_path.rglob("*"))
+    convert_file(song, model=model, fast=True)
+    assert set(tmp_path.rglob("*")) == before
+
+
+def test_weights_of_the_current_folder(checkpoint, tmp_path, monkeypatch):  # noqa: F811
+    from midi2scoretransformer import convert_file
+
+    song = write_midi(tmp_path / "song.mid", 5)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(FileNotFoundError, match="releases"):
+        convert_file(song)
+    (tmp_path / convert.WEIGHTS).write_bytes(Path(checkpoint).read_bytes())
+    assert convert_file(song, fast=True).parts
+
+
+@pytest.mark.parametrize("chunk", [512, 20])
+def test_progress_counts_every_note_once(tiny_model, performance, chunk):
+    from utils import infer
+
+    versions, calls = [performance(50), performance(50, seed=1)], []
+    y = infer(versions, tiny_model, overlap=8, chunk=chunk, progress=lambda *x: calls.append(x))
+    assert calls == [(i, 50) for i in range(1, 51)]
+    same = infer(versions, tiny_model, overlap=8, chunk=chunk, verbose=False)
+    assert all((y[k] == same[k]).all() for k in y)
+
+
+def test_percentage_only_in_a_terminal(run, tmp_path, capsys, monkeypatch):
+    song = write_midi(tmp_path / "song.mid", 30)
+    run(song, "--fast")
+    assert "%" not in capsys.readouterr().out
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True, raising=False)
+    run(song, "--fast", "--overwrite")
+    out = capsys.readouterr().out
+    assert "song.mid: 50 %" in out and "song.mid: 100 %" in out
+    assert out.splitlines()[-1].endswith("song.musicxml")
+
+
 def test_existing_scores_are_kept(run, tmp_path):
     song = write_midi(tmp_path / "song.mid")
     (tmp_path / "song.musicxml").write_text("corrected by hand")

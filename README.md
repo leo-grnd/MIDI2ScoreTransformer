@@ -31,22 +31,49 @@ This writes `song.musicxml` next to the MIDI file. It can be opened with MuseSco
 | `--overwrite` | Replace scores that already exist |
 | `-q`, `--quiet` | Do not show the progress |
 
-From Python:
-
-```python
-from midi2scoretransformer.models.roformer import Roformer
-from midi2scoretransformer.utils import quantize_path
-
-model = Roformer.load_from_checkpoint("MIDI2ScoreTF.ckpt").eval()
-score = quantize_path("song.mid", model)
-score.write("musicxml", "song.musicxml", makeNotation=False)
-```
-
 The input should be a piano performance. Drum tracks are ignored.
 
-The music is read at nine speeds, and the reading of which the model is most sure is kept for each part of the piece. `quantize_path("song.mid", model, stretches=(1.0,))` reads it only once, like `--fast`.
+### From Python
 
-The model gives the notes. The bar lines, the time signatures and the key signature are then checked against them, because music repeats itself from bar to bar and the right key needs few accidentals. The notes never move in time. To keep what the model wrote, use `MultistreamTokenizer.detokenize_mxl(tokens, correct=False)`.
+```python
+from midi2scoretransformer import convert_file, load_model
+
+# Load the model once, then use it for all the files
+model = load_model("MIDI2ScoreTF.ckpt")
+
+def progress(done, total):
+    print(f"{done} of {total} notes")
+
+score = convert_file("song.mid", "song.musicxml", model, progress=progress)
+```
+
+The options are the same: `fast=True`, `note_values=2` (or `0.5`) and `tempo_map=True`. The result is a [`music21`](https://www.music21.org) score. Leave out the second argument if it does not have to be saved.
+
+`quantize_path("song.mid", model)` does the same with more technical options, such as the speeds at which the music is read.
+
+### How it works
+
+1. The transformer reads the performance by blocks of 512 notes, and writes 13 values for each note: its place in the bar, its length, its spelling, its hand, its voice, and so on. It reads each block at nine speeds, and the reading of which it is most sure is kept. With `--fast`, it reads it once.
+2. The bar lines, the time signatures and the key signature are checked against the notes, because music repeats itself from bar to bar and the right key needs few accidentals. The notes never move in time. To keep what the model wrote, use `MultistreamTokenizer.detokenize_mxl(tokens, correct=False)`.
+3. The page is laid out: chords, voices, rests, ties, beams, stems, clefs and accidentals.
+
+## December 2026 update
+
+Contributed by [leo-grnd](https://github.com/leo-grnd). The model and its weights are the same, but the code around them has been improved:
+
+- **More accurate**: fewer errors in the notes, the bars and the key.
+- **Pages that can be read**: beams, rests, correct accidentals, and a real piano part with two staves.
+- **Faster and lighter**: 1.8 times faster on a CPU, or 3.7 times with `--fast`, with 30 % less memory.
+- **Easier to use**: one command, one [Python function](#from-python), and an installation with common packages.
+
+| | Before | After |
+|---|---|---|
+| Errors in the notes (MUSTER average, 14 pieces) | 11.28 | **10.14** |
+| Wrong time signature | 47.5 % | **38.1 %** |
+| Wrong key signature | 21.9 % | **15.5 %** |
+| Mozart, sonata movement of 2,507 notes, on a laptop CPU | 37.6 s | **21.3 s** |
+
+All the measurements, with examples and what got worse, are in [Results.md](Results.md).
 
 ## Evaluation and training
 These parts need more packages:

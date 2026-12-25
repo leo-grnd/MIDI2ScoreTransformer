@@ -101,7 +101,7 @@ class BaseModel(nn.Module):
         )
 
     @torch.no_grad()
-    def generate(self, x, y=None, max_length=512, temperature=1.0, top_k=1, kv_cache=False, stop=None, return_confidence=False) -> dict[str, torch.Tensor]:
+    def generate(self, x, y=None, max_length=512, temperature=1.0, top_k=1, kv_cache=False, stop=None, return_confidence=False, on_note=None) -> dict[str, torch.Tensor]:
         """Generate a sequence of tokens from the model.
         If y with T timesteps is provided, only max_length - T tokens will be generated.
         The first T tokens will be y_hist.
@@ -111,6 +111,8 @@ class BaseModel(nn.Module):
 
         If `return_confidence` is set, also returns the log-probability that the model gives to
         what it wrote for the notes of x, for each song of the batch.
+
+        `on_note` is called after each note with the number of notes in y.
         """
         B = x["pitch"].shape[0]
         device = x["pitch"].device
@@ -181,6 +183,8 @@ class BaseModel(nn.Module):
             notes.append(note)
             if return_confidence:
                 confidence += self._confidence(logits, note) * (i < end)
+            if on_note is not None:
+                on_note(i + 1)
             # An absent note has no offset, which counts as 0
             previous_offset = note["offset"] * note["pad"]
             if stop is not None:

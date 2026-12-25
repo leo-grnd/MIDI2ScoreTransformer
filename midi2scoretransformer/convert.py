@@ -30,13 +30,74 @@ def output_paths(inputs: list[Path], output: Path | None) -> list[Path]:
     return paths
 
 
-def convert_file(midi_path, output_path, model, **kwargs) -> None:
-    """Write the score of a MIDI file. `kwargs` are given to `utils.quantize_path`."""
-    from midi2scoretransformer.utils import quantize_path
+def load_model(path=WEIGHTS, device: str | None = None):
+    """Load the weights of the model. `device` is cuda if there is one, otherwise cpu."""
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"The model weights were not found: {path}\nDownload {WEIGHTS} from {WEIGHTS_URL}")
+    import torch
 
-    score = quantize_path(str(midi_path), model, **kwargs)
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    score.write("musicxml", str(output_path), makeNotation=False)
+    from midi2scoretransformer.models.roformer import Roformer
+
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    return Roformer.load_from_checkpoint(path, map_location=device).eval()
+
+
+def convert_file(midi_path, output_path=None, model=None, *, fast=False, note_values=1, tempo_map=False, progress=None):
+    """Turn a MIDI file into sheet music.
+
+    Parameters
+    ----------
+    midi_path : str | Path
+        The performance.
+    output_path : str | Path, optional
+        Where to write the score, as MusicXML. An existing file is replaced.
+    model : optional
+        A model returned by `load_model`. Give it if there are several files, otherwise the
+        weights in the current folder are loaded each time.
+    fast : bool
+        Read the music once instead of at several speeds: faster, but less accurate.
+    note_values : float
+        Use 2 to write all notes twice as long, or 0.5 to write them twice as short.
+    tempo_map : bool
+        Give each bar the tempo of the performance, which can be heard but not seen.
+    progress : callable, optional
+        A function called with the number of notes that are done, and their total number.
+
+    Returns
+    -------
+    music21.stream.Score
+        The score. To save it, use `score.write("musicxml", path, makeNotation=False)`.
+    """
+    model = model or load_model()
+    from midi2scoretransformer.utils import STRETCHES, quantize_path
+
+    score = quantize_path(
+        str(midi_path),
+        model,
+        stretches=(1.0,) if fast else STRETCHES,
+        tempo_map=tempo_map,
+        note_values=note_values,
+        verbose=False,
+        progress=progress,
+    )
+    if output_path is not None:
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        score.write("musicxml", str(output_path), makeNotation=False)
+    return score
+
+
+def show_progress(name: str):
+    """A function that shows the percentage of the notes that are done, on a single line."""
+    shown = -1
+
+    def show(done, total):
+        nonlocal shown
+        percent = 100 * done // total
+        if percent > shown:
+            shown = percent
+            print(f"\r{name}: {percent} %", end="", flush=True)
+
+    return show
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -69,29 +130,30 @@ def main(argv: list[str] | None = None) -> None:
             if path.exists():
                 sys.exit(f"The score already exists: {path}\nUse --overwrite to replace it, or choose another name with -o.")
 
-    import torch
-
-    from midi2scoretransformer.models.roformer import Roformer
-
-    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     try:
-        model = Roformer.load_from_checkpoint(args.model, map_location=device).eval()
+        model = load_model(args.model, args.device)
     except (RuntimeError, AssertionError) as e:
-        sys.exit(f"The model could not be put on the device {device!r}: {e}")
+        sys.exit(f"The model could not be put on the device {args.device or 'cuda'!r}: {e}")
 
-    options = {"verbose": not args.quiet, "tempo_map": args.tempo_map}
-    if args.note_values:
-        options["note_values"] = {"double": 2, "halve": 0.5}[args.note_values]
-    if args.fast:
-        options["stretches"] = (1.0,)
+    note_values = {None: 1, "double": 2, "halve": 0.5}[args.note_values]
+    # A percentage that changes on the same line only makes sense in a terminal
+    percentage = not args.quiet and sys.stdout.isatty()
     failed = 0
     for midi_path, output_path in zip(args.midi, outputs):
+        progress = show_progress(midi_path.name) if percentage else None
         try:
-            convert_file(midi_path, output_path, model, **options)
+            convert_file(
+                midi_path, output_path, model,
+                fast=args.fast, note_values=note_values, tempo_map=args.tempo_map, progress=progress,
+            )  # fmt: skip
         except Exception as e:  # a damaged file must not stop the other ones
             failed += 1
+            if percentage:
+                print()
             print(f"{midi_path} could not be converted: {e or type(e).__name__}", file=sys.stderr)
         else:
+            if percentage:
+                print("\r" + " " * (len(midi_path.name) + 7), end="\r")
             if not args.quiet:
                 print(f"{midi_path} -> {output_path}")
     if failed:

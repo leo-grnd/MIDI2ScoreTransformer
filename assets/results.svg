@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 444" width="820" height="444" role="img" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="13">
+<title>Errors on the test set, before and after the update</title>
+<rect width="820" height="444" rx="6" fill="#ffffff"/>
+<text x="20" y="30" font-size="16" font-weight="600" fill="#191919">Errors on the test set, in % (shorter is better)</text>
+<rect x="20" y="45" width="12" height="12" rx="2" fill="#b3b8bf"/><text x="38" y="56" fill="#666666">Before</text>
+<rect x="100" y="45" width="12" height="12" rx="2" fill="#257de0"/><text x="118" y="56" fill="#666666">After</text>
+<line x1="170.0" y1="74" x2="170.0" y2="410" stroke="#e6e6e6"/><text x="170.0" y="428" text-anchor="middle" fill="#666666">0</text>
+<line x1="265.0" y1="74" x2="265.0" y2="410" stroke="#e6e6e6"/><text x="265.0" y="428" text-anchor="middle" fill="#666666">10</text>
+<line x1="360.0" y1="74" x2="360.0" y2="410" stroke="#e6e6e6"/><text x="360.0" y="428" text-anchor="middle" fill="#666666">20</text>
+<line x1="455.0" y1="74" x2="455.0" y2="410" stroke="#e6e6e6"/><text x="455.0" y="428" text-anchor="middle" fill="#666666">30</text>
+<line x1="550.0" y1="74" x2="550.0" y2="410" stroke="#e6e6e6"/><text x="550.0" y="428" text-anchor="middle" fill="#666666">40</text>
+<line x1="645.0" y1="74" x2="645.0" y2="410" stroke="#e6e6e6"/><text x="645.0" y="428" text-anchor="middle" fill="#666666">50</text>
+<line x1="740.0" y1="74" x2="740.0" y2="410" stroke="#e6e6e6"/><text x="740.0" y="428" text-anchor="middle" fill="#666666">60</text>
+<text x="158" y="105" text-anchor="end" font-weight="600" fill="#191919">Time signature</text>
+<path d="M170 82h447.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-447.4z" fill="#b3b8bf"/>
+<text x="629.4" y="96" fill="#666666">47.5</text>
+<path d="M170 102h358.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-358.4z" fill="#257de0"/>
+<text x="540.4" y="116" fill="#191919" font-weight="600">38.1</text>
+<text x="158" y="161" text-anchor="end" font-weight="600" fill="#191919">Key signature</text>
+<path d="M170 138h203.7a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-203.7z" fill="#b3b8bf"/>
+<text x="385.7" y="152" fill="#666666">21.9</text>
+<path d="M170 158h142.9a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-142.9z" fill="#257de0"/>
+<text x="324.9" y="172" fill="#191919" font-weight="600">15.5</text>
+<text x="158" y="217" text-anchor="end" font-weight="600" fill="#191919">Note end</text>
+<path d="M170 194h237.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-237.8z" fill="#b3b8bf"/>
+<text x="419.8" y="208" fill="#666666">25.5</text>
+<path d="M170 214h215.9a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-215.9z" fill="#257de0"/>
+<text x="397.9" y="228" fill="#191919" font-weight="600">23.2</text>
+<text x="158" y="273" text-anchor="end" font-weight="600" fill="#191919">Note onset</text>
+<path d="M170 250h129.7a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-129.7z" fill="#b3b8bf"/>
+<text x="311.7" y="264" fill="#666666">14.1</text>
+<path d="M170 270h112.7a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-112.7z" fill="#257de0"/>
+<text x="294.7" y="284" fill="#191919" font-weight="600">12.3</text>
+<text x="158" y="329" text-anchor="end" font-weight="600" fill="#191919">Stem direction</text>
+<path d="M170 306h225.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-225.8z" fill="#b3b8bf"/>
+<text x="407.8" y="320" fill="#666666">24.2</text>
+<path d="M170 326h210.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-210.4z" fill="#257de0"/>
+<text x="392.4" y="340" fill="#191919" font-weight="600">22.6</text>
+<text x="158" y="385" text-anchor="end" font-weight="600" fill="#191919">Note duration</text>
+<path d="M170 362h481.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-481.4z" fill="#b3b8bf"/>
+<text x="663.4" y="376" fill="#666666">51.1</text>
+<path d="M170 382h469.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-469.8z" fill="#257de0"/>
+<text x="651.8" y="396" fill="#191919" font-weight="600">49.9</text>
+</svg>

@@ -89,7 +89,7 @@ def quantize_path(path, model, stretches=STRETCHES, tempo_map=False, note_values
 ABSENT_NOTES_AT_END = 16
 
 
-def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[str, torch.Tensor]:
+def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True, progress=None) -> dict[str, torch.Tensor]:
     """Predict the notes of a tokenized song, or of a batch of songs made with `pad_batch`.
 
     The song is cut into chunks of `chunk` notes. Each one sees the last `overlap` notes of the
@@ -99,6 +99,8 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
     versions of a chunk are read after the same previous notes, and the reading of which the
     model is most sure is kept. The model is almost certain of what follows its own choices,
     so a wrong choice at the start of a chunk only shows by comparison with another reading.
+
+    `progress` is a function called with the number of notes that are done, and their total number.
     """
     versions = x if isinstance(x, (list, tuple)) else [x]
     single_example = versions[0]['pitch'].ndim == 2
@@ -110,8 +112,16 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
     y_full = None
     lengths = versions[0]['pad'].sum(1)
     total = versions[0]['pitch'].shape[1]
+    done = 0
+
+    def on_note(i, n):
+        nonlocal done
+        if min(i + n, total) > done:
+            done = min(i + n, total)
+            progress(done, total)
+
     for i in range(0, max(total - overlap, 1), chunk - overlap):
-        if verbose:
+        if verbose and progress is None:
             print("Infer", i, "/", total, end='\r')
         # The shorter songs of a batch may be over
         rows = torch.nonzero(lengths > (i + overlap if i > 0 else -1))[:, 0]
@@ -119,6 +129,8 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
         # All songs in the first version, then all songs in the second one, and so on
         x_chunk = {k: torch.cat([x[k][rows, i:end] for x in versions]) for k in versions[0]}
         options = dict(top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END, return_confidence=True)
+        if progress is not None:
+            options["on_note"] = lambda n, i=i: on_note(i, n)
         if i == 0 or overlap == 0:  # No context required
             y_hat, confidence = model.generate(x=x_chunk, **options)
         else:
