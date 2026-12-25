@@ -26,6 +26,7 @@ This writes `song.musicxml` next to the MIDI file. It can be opened with MuseSco
 | `-m`, `--model` | Path to the weights. By default, `MIDI2ScoreTF.ckpt` in the current folder |
 | `--device` | `cpu`, `cuda` or `mps`. By default, `cuda` if there is one, otherwise `cpu` |
 | `--fast` | Read the music once instead of at several speeds: faster, but less accurate |
+| `--tempo-map` | Play each bar of the score at the tempo of the performance, instead of a steady tempo |
 | `--overwrite` | Replace scores that already exist |
 | `-q`, `--quiet` | Do not show the progress |
 
@@ -43,6 +44,8 @@ score.write("musicxml", "song.musicxml", makeNotation=False)
 The input should be a piano performance. Drum tracks are ignored.
 
 The music is read at nine speeds, and the reading of which the model is most sure is kept for each part of the piece. `quantize_path("song.mid", model, stretches=(1.0,))` reads it only once, like `--fast`.
+
+The model gives the notes. The bar lines, the time signatures and the key signature are then checked against them, because music repeats itself from bar to bar and the right key needs few accidentals. The notes never move in time. To keep what the model wrote, use `MultistreamTokenizer.detokenize_mxl(tokens, correct=False)`.
 
 ## Evaluation and training
 These parts need more packages:

@@ -47,6 +47,17 @@ def test_fast_option_reads_once(run, tmp_path, monkeypatch):
     assert versions == [len(utils.STRETCHES), 1] and utils.STRETCHES[0] == 1
 
 
+def test_title_and_tempo(run, tmp_path):
+    song = write_midi(tmp_path / "My song.mid")
+    marks = {}
+    for option in ((), ("--tempo-map",)):
+        run(song, "-q", "--fast", "--overwrite", *option)
+        text = (tmp_path / "My song.musicxml").read_text(encoding="utf8")
+        assert "<work-title>My song</work-title>" in text and text.count("<metronome") == 1
+        marks[option] = text.count("<sound tempo")
+    assert marks[()] == 1 <= marks[("--tempo-map",)]
+
+
 def test_a_damaged_file_does_not_stop_the_others(run, tmp_path, capsys):
     (tmp_path / "broken.mid").write_bytes(b"this is not a MIDI file")
     files = [tmp_path / "broken.mid", write_midi(tmp_path / "empty.mid", 0), write_midi(tmp_path / "drums.mid", 5, True)]

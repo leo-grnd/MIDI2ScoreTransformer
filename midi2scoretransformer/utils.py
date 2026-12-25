@@ -4,6 +4,7 @@ The packages `muster` and `score_transformer` are only needed to evaluate a scor
 """
 import contextlib
 import warnings
+from pathlib import Path
 
 import torch
 
@@ -24,7 +25,7 @@ def eval(y_hat, gt_mxl_path: str) -> dict[str, dict[str, float]|None]:
         warnings.simplefilter("ignore")
         sim = {
             "mxl <-> gt_mxl": score_similarity_normalized(mxl, gt_mxl_path, full=False),
-            "muster": muster(mxl, gt_mxl_path),
+            "muster": muster(mxl, gt_mxl_path, clean_scores=False),  # already done
         }
     return sim
     # fmt: on
@@ -66,17 +67,19 @@ def score_similarity_normalized(est, gt, full=False):
 STRETCHES = (1.0, 0.8, 0.85, 0.9, 0.95, 1.05, 1.11, 1.18, 1.25)
 
 
-def quantize_path(path, model, stretches=STRETCHES, **kwargs):
+def quantize_path(path, model, stretches=STRETCHES, tempo_map=False, **kwargs):
     """Quantize a midi file at `path` using the model `model`.
     The resulting score should be saved with makeNotation=False.
 
     With `stretches=(1.0,)`, the song is read only once, which is faster but less accurate.
+    With `tempo_map`, each bar gets the tempo of the performance, which can be heard but not seen.
     """
     x = MultistreamTokenizer.tokenize_midi_versions(path, stretches)
     y_hat = infer(x, model, **kwargs)
-    mxl = MultistreamTokenizer.detokenize_mxl(y_hat)
-    mxl = postprocess_score(mxl)
-    return mxl
+    played = MultistreamTokenizer.midi_to_list(path)
+    mxl = MultistreamTokenizer.detokenize_mxl(y_hat, played, tempo_map=tempo_map)
+    mxl.metadata.title = Path(path).stem
+    return postprocess_score(mxl, inPlace=True)
 
 
 # After the last note of the performance, the generation goes on until the model has written this

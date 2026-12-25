@@ -4,6 +4,7 @@ import math
 from fractions import Fraction
 from typing import Dict, List
 
+import numpy as np
 import pretty_midi
 import torch
 import torch.nn.functional as F
@@ -11,17 +12,21 @@ from music21 import (
     articulations,
     clef,
     converter,
+    duration,
     expressions,
     instrument,
     key,
+    layout,
+    metadata,
     meter,
     note,
     stream,
-    tempo,
 )
 
 from music21.common.numberTools import opFrac
 from music21.midi.translate import prepareStreamForMidi
+from midi2scoretransformer import analysis
+from midi2scoretransformer.notation import Event, assign_voices, to_quarters, to_steps, write_tempo
 from midi2scoretransformer.score_utils import realize_spanners
 
 
@@ -404,24 +409,35 @@ class MultistreamTokenizer:
         return MultistreamTokenizer.bucket_mxl(mxl_streams)
 
     @staticmethod
-    def detokenize_mxl(token_dict: Dict[str, torch.Tensor], midi_sequence: List[pretty_midi.Note]|None= None) -> stream.Score:
-        """Decode the token streams into a music21 stream that can be saved to musicxml.
-        The surprising complexity comes from incompatibilities in music21's XML export.
-        This function is tested such that saving and reloading the musicxml file should
-        yield the same score. This is not the case for music21's makeNotation function.
+    def detokenize_mxl(
+        token_dict: Dict[str, torch.Tensor],
+        midi_sequence: List[pretty_midi.Note]|None = None,
+        correct: bool = True,
+        tempo_map: bool = False,
+    ) -> stream.Score:
+        """Decode the token streams into a music21 stream. Use `postprocess_score` before saving it.
 
         Parameters
         ----------
         token_dict : Dict[str, torch.Tensor]
             Dict of tensors of shape (n_notes, n_buckets) with keys "offset", "duration",
             "pitch", "velocity" and a padding tensor of shape (n_notes, ) with key "pad".
+        midi_sequence : List[pretty_midi.Note], optional
+            The notes of the performance, from `midi_to_list`. If given, the tempo is written.
+        correct : bool
+            Whether to look for better bars, time signatures and keys than the ones in the
+            tokens (see `analysis.py`). Use False for tokens that come from a real score.
+        tempo_map : bool
+            Also write the tempo of each bar, which can be heard but not seen.
 
         Returns
         -------
         music21.stream.Stream
             music21 stream that can be saved to musicxml.
         """
-        mask = token_dict["pad"].squeeze() > 0.5  # allow for prediction/soft values
+        if db_config != Downbeat.MEASURE_LENGTH:
+            raise NotImplementedError("Scores can only be written if `downbeat` holds the length of the bars.")
+        mask = token_dict["pad"].reshape(-1) > 0.5  # allow for prediction/soft values
         # fmt: off
         offset_stream = one_hot_unbucketing(token_dict["offset"][mask], **PARAMS["offset"]).numpy().astype(float)
         duration_stream = one_hot_unbucketing(token_dict["duration"][mask], **PARAMS["duration"]).numpy().astype(float)
@@ -429,225 +445,100 @@ class MultistreamTokenizer:
         pitch_stream = one_hot_unbucketing(token_dict["pitch"][mask], 0, 127, 128).numpy().astype(int)
         accidental_stream = one_hot_unbucketing(token_dict["accidental"][mask][:, :6], 0, 6, 7).numpy().astype(int)
         keysignature_stream = one_hot_unbucketing(token_dict["keysignature"][mask], 0, 15, 16).numpy().astype(int)
-        velocity_stream = one_hot_unbucketing(token_dict["velocity"][mask], 0, 127, 8).numpy().astype(int)
         grace_stream = one_hot_unbucketing(token_dict["grace"][mask], 0, 1, 2).numpy().astype(bool)
         trill_stream = one_hot_unbucketing(token_dict["trill"][mask], 0, 1, 2).numpy().astype(bool)
         staccato_stream = one_hot_unbucketing(token_dict["staccato"][mask], 0, 1, 2).numpy().astype(bool)
         voice_stream = one_hot_unbucketing(token_dict["voice"][mask][:, 1:], 1, 8, 8).numpy().astype(int)
         stem_stream = one_hot_unbucketing(token_dict["stem"][mask][:, :3], 0, 3, 4).numpy().astype(int)
         hand_stream = one_hot_unbucketing(token_dict["hand"][mask][:, :2], 0, 2, 3).numpy().astype(int)
-
-        if midi_sequence is not None:
-            midi_sequence = [m for i, m in enumerate(midi_sequence) if mask[i]]
         # fmt: on
-        measures: list[list[stream.Measure]] = [[], []]
-        active_voices_list: list[list[set[int]]] = [[], []]
-        # We go through all notes twice, once for each hand.
-        # We create measures/increment times etc. both times.
-        # However, only the notes for the current part are inserted.
-        # This is highly inefficient, but ensures correctness for now.
-        for part in range(2):
-            active_voices = set()
-            m = stream.Measure(number=1)
-            voices = [stream.Voice(id=str(i)) for i in range(1, 17)]
-            previous_note_is_downbeat = True
-            last_measure_duration = None
-            last_keysignature = None
-            for i in range(len(offset_stream)):
-                if db_config == Downbeat.MEASURE_NUMBER:
-                    if downbeat_stream[i]:
-                        for v in voices:
-                            m.insert(0, v)
-                        measures[part].append(m)
-                        active_voices_list[part].append(active_voices)
-                        active_voices = set()
-                        voices = [stream.Voice(id=str(i)) for i in range(1, 17)]
-                        m = stream.Measure(m.number + 1)
-                elif db_config == Downbeat.OFFSET:
-                    if (
-                        downbeat_stream[i] == 1
-                        and offset_stream[i] <= offset_stream[i - 1]
-                    ) or (i > 0 and offset_stream[i] < offset_stream[i - 1]):
-                        if not previous_note_is_downbeat:
-                            for v in voices:
-                                m.insert(0, v)
-                            measures[part].append(m)
-                            active_voices_list[part].append(active_voices)
-                            active_voices = set()
-                            voices = [stream.Voice(id=str(i)) for i in range(1, 17)]
-                            m = stream.Measure(m.number + 1)
-                        previous_note_is_downbeat = True
-                    else:
-                        previous_note_is_downbeat = False
-                elif db_config in (Downbeat.LAST_OFFSET, Downbeat.MEASURE_LENGTH):
-                    if (
-                        1 < i + 1 < len(downbeat_stream)
-                        and downbeat_stream[i] >= 0
-                        and not (
-                            downbeat_stream[i + 1] >= 0
-                            and offset_stream[i - 1] != 0
-                            and offset_stream[i + 1] <= offset_stream[i]
-                        )
-                    ):
-                        if midi_sequence is not None and i < len(midi_sequence):
-                            # If we have the input midi timings, we can use them to set the tempo
-                            # We first set tempo marks to track where their location `should` be
-                            # The inserted tempo marks therefore form (offset, time in seconds) pairs.
-                            for s in range(3):
-                                if midi_sequence[min(i+s, len(midi_sequence))].pitch == pitch_stream[i]:
-                                    m.insert(opFrac(offset_stream[i]), tempo.MetronomeMark(number=midi_sequence[min(i+s, len(midi_sequence))].start))
-                                    break
-                                elif midi_sequence[max(i-s, 0)].pitch == pitch_stream[i]:
-                                    m.insert(opFrac(offset_stream[i]), tempo.MetronomeMark(number=midi_sequence[max(i-s, 0)].start))
-                                    break
-                            else:
-                                m.insert(opFrac(offset_stream[i]), tempo.MetronomeMark(number=midi_sequence[i].start))
-                        for v in voices:
-                            m.insert(0, v)
-                        if db_config == Downbeat.MEASURE_LENGTH:
-                            duration = opFrac(downbeat_stream[i])
-                        else:
-                            duration = opFrac(offset_stream[i - 1] + downbeat_stream[i])
+        if len(pitch_stream) == 0:
+            raise ValueError("There are no notes to write.")
+        grace_stream = grace_stream | (duration_stream <= 0)
+        duration_stream[grace_stream] = 0
+        alteration = analysis.alterations(pitch_stream, accidental_stream)
+        sharps = keysignature_stream - 7
 
-                        def find_time_signature(measure_length: float) -> meter.TimeSignature|None:
-                            frac = Fraction(measure_length / 4 + 1e-5).limit_denominator(16)
-                            if frac.numerator != 0:
-                                if frac.denominator == 1:
-                                    return meter.TimeSignature(f"{frac.numerator * 4}/4")
-                                elif frac.denominator == 2:
-                                    return meter.TimeSignature(f"{frac.numerator * 4}/8")
-                                elif frac.denominator == 4:
-                                    return meter.TimeSignature(f"{frac.numerator}/4")
-                                elif frac.denominator == 8:
-                                    return meter.TimeSignature(f"{frac.numerator}/8")
-                                elif frac.denominator == 16:
-                                    return meter.TimeSignature(f"{frac.numerator}/16")
-                            return None
-
-                        if duration != 0 and duration != last_measure_duration:
-                            ts = find_time_signature(duration)
-                            if ts is not None:
-                                m.insert(0, ts)
-                            elif last_measure_duration is None:  # first measure
-                                m.insert(0, meter.TimeSignature("4/4"))
-                            last_measure_duration = duration
-                        measures[part].append(m)
-                        active_voices_list[part].append(active_voices)
-                        active_voices = set()
-                        voices = [stream.Voice(id=str(i)) for i in range(1, 17)]
-                        m = stream.Measure(m.number + 1)
-                if keysignature_stream[i] != last_keysignature:
-                    m.insert(0, key.KeySignature(keysignature_stream[i] - 7))
-                    last_keysignature = keysignature_stream[i]
-                # inefficient but don't care for now
-                if hand_stream[i] == part:
-                    n = note.Note()
-                    n.duration.quarterLength = opFrac(duration_stream[i])
-                    # Adding accidentals shifts the pitch step so we have to account for that
-                    # by offsetting the other way first
-                    accidental_mapping = {
-                        0: (+2, "double-flat"),
-                        1: (+1, "flat"),
-                        2: (0, "natural"),
-                        3: (-1, "sharp"),
-                        4: (-2, "double-sharp")
-                    }
-                    midi_adjustment, accidental_name = accidental_mapping.get(accidental_stream[i], (0, None))
-                    n.pitch.midi = pitch_stream[i] + midi_adjustment
-                    if accidental_name is not None:
-                        n.pitch.accidental = accidental_name
-                    else:
-                        # Handle the case where the accidental_stream value is outside the expected range
-                        n.pitch.midi = pitch_stream[i]
-                    if n.pitch.midi != pitch_stream[i]:
-                        print(f"Mismatch: {n.pitch.midi} != {pitch_stream[i]}")
-                        n.pitch.midi = pitch_stream[i]
-
-                    # n.volume.velocity = velocity_stream[i]
-                    if trill_stream[i]:
-                        n.expressions.append(expressions.Trill())
-                    if staccato_stream[i]:
-                        n.articulations.append(articulations.Staccato())
-                    if grace_stream[i] or n.duration.quarterLength == 0:
-                        # obscure bug in makeNotation forces us to set the duration to 0
-                        n.duration.quarterLength = 0
-                        n.duration = n.duration.getGraceDuration()
-                    stem_map = {0: "up", 1: "down", 2: "noStem"}
-                    n.stemDirection = stem_map[stem_stream[i]]
-
-                    v = voice_stream[i]
-                    # We need to find a voice that is not active at the current offset.
-                    # (also have to consider the previous part!).
-                    def find_suitable_voice(v):
-                        candidates = sorted(
-                            range(len(voices)), key=lambda x: (abs(x - v), -x)
-                        )
-                        not_ideal = None
-                        for candidate in candidates:
-                            # Voice already used in other part?
-                            if part == 1 and len(measures[1]) < len(measures[0]):
-                                if candidate in active_voices_list[0][len(measures[1])]:
-                                    continue
-                            # Voice already used in current measure at current timestep?
-                            if candidate in active_voices:
-                                o = opFrac(offset_stream[i])
-                                for n in voices[candidate].notes:
-                                    if opFrac(n.offset + n.duration.quarterLength) > o:
-                                        break
-                                else:
-                                    return candidate
-                            elif not_ideal is None:
-                                not_ideal = candidate
-                        return v if not_ideal is None else not_ideal
-
-                    v_new = find_suitable_voice(v - 1)
-                    active_voices.add(v_new)
-                    voices[v_new].insert(opFrac(offset_stream[i]), n)
-            if midi_sequence is not None and i < len(midi_sequence):
-                for s in range(3):
-                    if midi_sequence[max(i-s, 0)].pitch == pitch_stream[i]:
-                        m.insert(opFrac(offset_stream[i]), tempo.MetronomeMark(number=midi_sequence[max(i-s, 0)].start))
-                        break
-                else:
-                    m.insert(opFrac(offset_stream[i]), tempo.MetronomeMark(number=midi_sequence[i].start))
-            for v in voices:
-                m.insert(0, v)
-            measures[part].append(m)
-            active_voices_list[part].append(active_voices)
+        # Find the bars. `times` and `lines` are in quarter notes from the start of the piece.
+        times, lines = analysis.read_bars(offset_stream, downbeat_stream)
+        if correct:
+            lines = analysis.find_bars(times, lines, pitch_stream, duration_stream, grace_stream)
+            signatures = analysis.find_time_signatures(times, lines, duration_stream, grace_stream)
+            keys, alteration = analysis.find_keys(
+                times, lines, pitch_stream, alteration, duration_stream, grace_stream, sharps
+            )
+        else:
+            signatures = [analysis.time_signature(x) for x in np.diff(lines)]
+            first = np.minimum(np.searchsorted(times, lines[:-1] - 1e-3), len(times) - 1)
+            keys = sharps[first]
+        starts, lengths = lines[:-1], np.diff(lines)
+        bar = analysis.find_bar(times, lines)
+        # A short first bar is a pickup: it gets the time signature of the next one
+        pickup = len(starts) > 2 and lengths[0] < lengths[1] - 1e-3
+        if pickup:
+            signatures[0] = signatures[1]
 
         s = stream.Score()
-        if db_config not in (Downbeat.LAST_OFFSET, Downbeat.MEASURE_LENGTH):
-            lastDuration = -1
-            for m0, m1 in zip(measures[0], measures[1]):
-                try:
-                    if m0.flatten().highestTime >= m1.flatten().highestTime:
-                        ts = m0.bestTimeSignature()
-                    else:
-                        ts = m1.bestTimeSignature()
-                except meter.MeterException:
-                    print(f"Couldn't find time signature : ({m0.highestTime} {m1.highestTime}, {m0.duration.quarterLength}, {m1.duration.quarterLength})")
-                    continue
-                if ts.barDuration.quarterLength != lastDuration:
-                    m0.timeSignature = ts
-                    m1.timeSignature = ts
+        staves = []
+        used_voices: list[set] = [set() for _ in starts]
+        stem_map = {0: "up", 1: "down", 2: "noStem"}
         for part in range(2):
-            p = stream.Part()
+            events: list[list[Event]] = [[] for _ in starts]
+            for i in np.flatnonzero(hand_stream == part):
+                n = note.Note()
+                n.pitch = analysis.make_pitch(pitch_stream[i], alteration[i])
+                n.stemDirection = stem_map[stem_stream[i]]
+                if trill_stream[i]:
+                    n.expressions.append(expressions.Trill())
+                if staccato_stream[i]:
+                    n.articulations.append(articulations.Staccato())
+                if grace_stream[i]:
+                    n.duration = duration.GraceDuration("eighth")
+                else:
+                    n.duration.quarterLength = opFrac(duration_stream[i])
+                begin = to_steps(times[i] - starts[bar[i]])
+                end = begin + to_steps(duration_stream[i])
+                events[bar[i]].append(Event(begin, end, [n], int(voice_stream[i]), bool(grace_stream[i])))
+
+            p = stream.PartStaff(id=f"P1-Staff{part + 1}")
             # Inserting an instrument is required to ensure deterministic part names
             # MUSTER does not play nice with names other than P1, P2, ..., so we force that here.
-            ins = instrument.Instrument()
-            ins.partId = f"P{part+1}"
+            ins = instrument.Piano()
+            ins.partId = f"P{part + 1}"
             p.insert(0, ins)
-            offset = 0
-            for i, m in enumerate(measures[part]):
-                # Special case pickup measure
-                if i == 0:
-                    c = clef.TrebleClef() if part == 0 else clef.BassClef()
-                    m.insert(0, c)
-                    p.insert(0, m)
-                else:
-                    p.insert(offset, m)
-                offset += m.barDuration.quarterLength
+            position = 0
+            for k in range(len(starts)):
+                m = stream.Measure(number=k + 1 - pickup)
+                if k == 0:
+                    m.insert(0, clef.TrebleClef() if part == 0 else clef.BassClef())
+                if k == 0 or keys[k] != keys[k - 1]:
+                    m.insert(0, key.KeySignature(int(keys[k])))
+                if k == 0 or signatures[k] != signatures[k - 1]:
+                    m.insert(0, meter.TimeSignature("{}/{}".format(*signatures[k])))
+                voices = assign_voices(events[k], used_voices[k])
+                used_voices[k] |= set(voices)
+                for number, inside in sorted(voices.items()):
+                    v = stream.Voice(id=str(number))
+                    for e in inside:
+                        v.coreInsert(to_quarters(e.start), e.notes[0])
+                    v.coreElementsChanged()
+                    m.insert(0, v)
+                p.coreInsert(position, m)
+                length = Fraction(4 * signatures[k][0], signatures[k][1])
+                if k == 0 and pickup:
+                    m.showNumber = stream.enums.ShowNumber.NEVER
+                    m.paddingLeft = opFrac(length - Fraction(to_steps(starts[1]), to_steps(1)))
+                    length -= m.paddingLeft
+                position = opFrac(position + length)
+            p.coreElementsChanged()
             s.insert(0, p)
+            staves.append(p)
+        if midi_sequence is not None:
+            played = [m for i, m in enumerate(midi_sequence) if i < len(mask) and mask[i]]
+            write_tempo(staves[0], times, starts, played, tempo_map)
+        # Otherwise music21 writes its own name as title and composer
+        s.metadata = metadata.Metadata(title="Piano score", composer="")
+        s.insert(0, layout.StaffGroup(staves, name="Piano", abbreviation="Pno.", symbol="brace"))
         return s
 
 
@@ -723,6 +614,6 @@ if __name__ == "__main__":
     if args.mxl is not None:
         mxl, _ = MultistreamTokenizer.mxl_to_list(args.mxl)
         tokenized = MultistreamTokenizer.tokenize_mxl(args.mxl)
-        s_recon = MultistreamTokenizer.detokenize_mxl(tokenized)
+        s_recon = MultistreamTokenizer.detokenize_mxl(tokenized, correct=False)
         s = converter.parse(args.mxl, forceSource=True).expandRepeats()
         print(score_similarity(s_recon, s))

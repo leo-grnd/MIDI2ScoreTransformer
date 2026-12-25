@@ -5,9 +5,10 @@ import shutil
 import subprocess
 import tempfile
 
-from music21 import chord, expressions, key, note, stream
+from music21 import chord, expressions, stream
 
 from midi2scoretransformer.constants import LD_PATH, MUSESCORE_PATH
+from midi2scoretransformer.notation import Event, lay_out_staff, to_steps
 
 
 def realize_spanners(s):
@@ -98,13 +99,15 @@ def postprocess_score(mxl: stream.Score, makeChords: bool=False, inPlace=False) 
     """We essentially roll our own "makeNotation" here because music21's is broken
     for non-ideal scores.
 
+    The notes keep their place and their length. They are split at the bar lines and get their
+    voices, rests, beams, stems, clefs and accidentals, see `notation.py`.
+
     Parameters
     ----------
     mxl : stream.Score
         The score to postprocess.
     makeChords : bool, optional
-        Whether to merge notes into chords and do various other prettifications,
-        by default False, since it can alter the metric results.
+        Has no effect. Notes that start and end together are always merged into chords.
 
     Returns
     -------
@@ -114,147 +117,68 @@ def postprocess_score(mxl: stream.Score, makeChords: bool=False, inPlace=False) 
     if not inPlace:
         mxl = copy.deepcopy(mxl)
 
-    def remove_note_fast(n: note.Note) -> None:
-        """Quickly removes a note known to be in a voice.
-        Faster as it doesn't require recursion.
-        """
-        for site in n.sites:
-            if isinstance(site, stream.Voice):
-                site.remove(n)
-                break
-        else:
-            v = n.getContextByClass(stream.Voice)
-            # getContextByClass silently returns incorrect results sometimes
-            if n not in v:
-                raise ValueError("Note not found in voice")
-            v.remove(n)
-
-    # see if any measures can be merged
-    merge_candidates: set[tuple[int, int]] = set()
-    not_candidates: set[tuple[int, int]] = set()
-    for part in mxl.parts:
-        measures: list[stream.Measure] = list(part.getElementsByClass("Measure"))
-        for i, (this_m, next_m) in enumerate(zip(measures, measures[1:])):
-            # see if we can merge two adjacent measures into one
-            this_m_highest_offset = max([n.offset for n in this_m.flatten().notes if n.offset < this_m.barDuration.quarterLength], default=0)
-            next_m_lowest_offset = min([n.offset for n in next_m.flatten().notes], default=float("inf"))
-            if this_m_highest_offset <= next_m_lowest_offset and next_m_lowest_offset != 0 and this_m.barDuration.quarterLength <= next_m.barDuration.quarterLength:
-                if len(next_m.flatten().notes) > 6:
-                    not_candidates.add((i, i+1))
-                    continue
-                merge_candidates.add((i, i+1))
-            else:
-                not_candidates.add((i, i+1))
-
-    remove = sorted(list(merge_candidates-not_candidates), reverse=True)
-    for i, j in remove:
-        for part in mxl.parts:
-            measures: list[stream.Measure] = list(part.getElementsByClass("Measure"))
-            this_m = measures[i]
-            next_m = measures[j]
-            if this_m.barDuration.quarterLength < next_m.barDuration.quarterLength:
-                if (ts := this_m.getElementsByClass("TimeSignature")):
-                    this_m.remove(ts[0])
-                this_m.insert(0, next_m.getElementsByClass("TimeSignature")[0])
-            for next_v in next_m.voices:
-                this_m.insert(next_v.offset, copy.deepcopy(next_v))
-            shift = part.elementOffset(next_m) - part.elementOffset(this_m)
-            for m in measures[j:]:
-                m.number -= 1
-                part.coreSetElementOffset(m, part.elementOffset(m) - shift)
-            part.coreElementsChanged(clearIsSorted=False)
-            part.remove(next_m)
-    # remove doubled notes:
-    mxl = mxl.splitAtDurations(recurse=True)[0]
-    mxl.makeTies(inPlace=True)
-    notes: dict[tuple[float,int,bool], list[note.Note]] = {}
-    for n in mxl.flatten().notes:
-        key_tuple = (n.offset, n.pitch.midi, n.duration.isGrace)
-        notes.setdefault(key_tuple, []).append(n)
-    for v in notes.values():
-        if len(v) > 1:
-            longest_note = max(v, key=lambda x: x.duration.quarterLength)
-            for n in v:
-                if n is not longest_note:
-                    remove_note_fast(n)
-    # Hide unnecessary accidentals
-    for p in mxl.parts:
-        prior_accidental = {i: None for i in range(128)}
-        for n in p.flatten():
-            if isinstance(n, key.KeySignature):
-                kind = "sharp" if n.sharps > 0 else "flat"
-                steps = [p.midi % 12 for p in n.alteredPitches]
-                for i in range(128):
-                    if i % 12 in steps:
-                        prior_accidental[i] = kind
-            elif isinstance(n, note.Note):
-                if n.pitch.accidental is not None:
-                    n.pitch.accidental.displayStatus = True
-                    if n.pitch.accidental.name == prior_accidental[n.pitch.midi]:
-                        n.pitch.accidental.displayStatus = False
-    mxl.streamStatus.accidentals = True
-    for part in mxl.parts:
-        flattened_notes = list(part.flatten().notes)
-        offset_duration_dict: dict[tuple,list[note.Note]] = {}
-        for n in flattened_notes:
-            key_tuple = (n.offset, n.duration.quarterLength, n.duration.isGrace)
-            offset_duration_dict.setdefault(key_tuple, []).append(n)
-        for notes in offset_duration_dict.values():
-            if len(notes) > 1: # Merge needed
-                c = chord.Chord(notes)
-                first_note: note.Note = notes[0]
-                c.expressions = first_note.expressions
-                c.articulations = first_note.articulations
-
-                # This is faster than part.replace(notes[0], c, recurse=True):
-                for site in first_note.sites:
-                    if isinstance(site, stream.Voice):
-                        v = site
-                        break
-                else:
-                    v = first_note.getContextByClass(stream.Voice)
-                off = v.elementOffset(first_note)
-                v.remove(first_note)
-                v.insert(off, c)
-                c.activeSite = v
-                # Remove notes that were merged into the chord
-                # Removing one-by-one is faster than removing all at once because we
-                # know the direct site of the note, so can avoid recursion.
-                for n in notes[1:]:
-                    remove_note_fast(n)
-    # The following code is fairly ugly cleanup to ensure proper MusicXML export.
-    # It removes empty voices and pads under-full measures with rests.
-    def merge_and_pad_voices(m):
-        voices = list(m.voices)
-        non_empty_voices = [voice for voice in voices if len(voice.notes) > 0]
-        if non_empty_voices:  # we can remove all voices that only contain a rest
-            for v in voices:
-                if v not in non_empty_voices:
-                    m.remove(v)
-        else:  # we just keep a single voice with a full duration rest
-            m.remove(voices)
-            v = stream.Voice()
-            v.id = "1"
-            rest = note.Rest(quarterLength=m.barDuration.quarterLength)
-            v.append(rest.splitAtDurations())
-            m.insert(0, v)
-            return
-        # pad non-full voices with rests
-        for source, v in enumerate(m.voices):
-            v: stream.Voice
-            # Clean up overlaps
-            v.id = str(source + 1)
-            if m.highestTime < m.barDuration.quarterLength:
-                quarterLength = m.barDuration.quarterLength - v.highestTime
-                rest = note.Rest(quarterLength=quarterLength)
-                v.append(rest.splitAtDurations())
-
-
-    for part in mxl.parts:
-        measures = list(part.getElementsByClass("Measure"))
+    staves = [_take_notes(part) for part in mxl.parts]
+    _remove_doubled_notes(staves)
+    voices: dict[int, int] = {}
+    for number, (part, (measures, starts, ends, events)) in enumerate(zip(mxl.parts, staves)):
+        signatures, keys = _signatures(measures)
         for m in measures:
-            merge_and_pad_voices(m)
-
-    mxl = mxl.splitAtDurations(recurse=True)[0]
+            m.removeByClass(["Clef"])
+        clef = "bass" if number == 1 else "treble"
+        above = [voices.get(start, 0) for start in starts]
+        last = lay_out_staff(events, measures, starts, ends, signatures, keys, clef, above)
+        voices = dict(zip(starts, last))
+        part.coreElementsChanged(clearIsSorted=False)
+    mxl.streamStatus.accidentals = True
+    mxl.streamStatus.beams = True
+    mxl.streamStatus.tuplets = True
     return mxl
 
+
+def _take_notes(part: stream.Part) -> tuple[list[stream.Measure], list[int], list[int], list[Event]]:
+    """Remove the notes and rests of a part, and return its measures, their times and the notes."""
+    measures = list(part.getElementsByClass("Measure"))
+    starts, ends, events = [], [], []
+    length = 4.0
+    for m in measures:
+        if m.timeSignature is not None:
+            length = m.timeSignature.barDuration.quarterLength
+        start = to_steps(part.elementOffset(m))
+        starts.append(start)
+        ends.append(start + to_steps(length - m.paddingLeft))
+        for v in list(m.voices) or [m]:
+            voice = int(v.id) if isinstance(v, stream.Voice) and str(v.id).isdigit() else 1
+            for element in v.notes:
+                begin = start + to_steps(v.elementOffset(element))
+                notes = element.notes if element.isChord else (element,)
+                end = begin + to_steps(element.duration.quarterLength)
+                events += [Event(begin, end, [n], voice, element.duration.isGrace) for n in notes]
+        m.removeByClass(["Voice", "GeneralNote"])
+    return measures, starts, ends, events
+
+
+def _remove_doubled_notes(staves) -> None:
+    """Keep the longest note if the same one is written twice, even in the other hand."""
+    longest: dict[tuple, Event] = {}
+    for *_, events in staves:
+        for e in events:
+            key_tuple = (e.start, e.notes[0].pitch.midi, e.grace)
+            if key_tuple not in longest or e.end > longest[key_tuple].end:
+                longest[key_tuple] = e
+    kept = {id(e) for e in longest.values()}
+    for *_, events in staves:
+        events[:] = [e for e in events if id(e) in kept]
+
+
+def _signatures(measures: list[stream.Measure]) -> tuple[list[tuple[int, int]], list[int]]:
+    """Time signature and number of sharps that apply to each measure."""
+    signatures, keys = [], []
+    signature, sharps = (4, 4), 0
+    for m in measures:
+        if m.timeSignature is not None:
+            signature = (m.timeSignature.numerator, m.timeSignature.denominator)
+        if m.keySignature is not None:
+            sharps = m.keySignature.sharps or 0
+        signatures.append(signature)
+        keys.append(sharps)
+    return signatures, keys

@@ -63,7 +63,8 @@ def read_measures(path):
             yield {
                 "part": part_index,
                 "number": measure.get("number"),
-                "bar": bar,
+                # A pickup is shorter than the other bars, and is marked as such
+                "bar": longest if measure.get("implicit") == "yes" else bar,
                 "signature": signature,
                 "fifths": fifths,
                 "length": longest,

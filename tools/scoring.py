@@ -64,7 +64,9 @@ def muster_scores(est, gt, timeout=900):
             subprocess.run([_program(name), *files], cwd=tmp, stdout=output or subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
 
         try:
-            handle_score_file(est, f"{tmp}/est.xml", True)
+            # `postprocess_score` has already cleaned the score. MUSTER would do it again, and
+            # break some ties. The file is measured like it is written for the user.
+            handle_score_file(est, f"{tmp}/est.xml", False)
             handle_score_file(gt, f"{tmp}/gt.xml", True)
             run("MusicXMLToFmt3x", "est.xml", "est_fmt3x.txt")
             run("Fmt3xToSpr", "est_fmt3x.txt", "est_spr.txt")
