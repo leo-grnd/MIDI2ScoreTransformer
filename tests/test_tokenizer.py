@@ -56,3 +56,14 @@ def test_absent_notes_are_not_written():
     tokens["pad"][1] = 0
     score = MultistreamTokenizer.detokenize_mxl(tokens)
     assert sorted(n.pitch.midi for n in score.flatten().notes) == [60, 64]
+
+
+def test_reading_scores_with_the_official_music21(monkeypatch, tmp_path):
+    """The official version can write scores but not read them, and says so."""
+    from music21 import stream
+    from utils import score_similarity_normalized
+
+    monkeypatch.setattr(stream.Stream, "stripTies", lambda self, inPlace=False: self)
+    for read in (MultistreamTokenizer.parse_mxl, lambda path: score_similarity_normalized(path, path)):
+        with pytest.raises(ImportError, match="requirements.txt"):
+            read(str(tmp_path / "score.musicxml"))

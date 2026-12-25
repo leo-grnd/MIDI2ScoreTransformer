@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 
-from midi2scoretransformer.score_utils import postprocess_score
+from midi2scoretransformer.score_utils import check_music21_can_read, postprocess_score
 from midi2scoretransformer.tokenizer import MultistreamTokenizer
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -47,6 +47,7 @@ def score_similarity_normalized(est, gt, full=False):
             "StaffAssignment": None,
             "Voice": None,
         }
+    check_music21_can_read()
     from score_transformer import score_similarity
 
     sim = score_similarity(est, gt, full=full)

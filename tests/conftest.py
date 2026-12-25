@@ -9,6 +9,17 @@ for folder in (ROOT, ROOT / "midi2scoretransformer", ROOT / "tools"):
     sys.path.insert(0, str(folder))
 
 
+@pytest.fixture
+def custom_music21():
+    """Skips the tests that read sheet music if the official version of music21 is installed."""
+    from score_utils import check_music21_can_read
+
+    try:
+        check_music21_can_read()
+    except ImportError as e:
+        pytest.skip(str(e))
+
+
 @pytest.fixture(scope="session")
 def tiny_model():
     """A very small model with random weights, enough to check the logic of the generation."""

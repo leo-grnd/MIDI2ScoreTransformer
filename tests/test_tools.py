@@ -82,7 +82,7 @@ def test_check_score(tmp_path, notes, problem):
     assert found == ({problem} if problem else set())
 
 
-def test_perfect_score_has_no_error(write_score):
+def test_perfect_score_has_no_error(write_score, custom_music21):
     pytest.importorskip("score_transformer")
     muster = pytest.importorskip("muster")
     from scoring import _program, compare_scores

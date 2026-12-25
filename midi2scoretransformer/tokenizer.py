@@ -27,7 +27,7 @@ from music21.common.numberTools import opFrac
 from music21.midi.translate import prepareStreamForMidi
 from midi2scoretransformer import analysis
 from midi2scoretransformer.notation import Event, assign_voices, to_quarters, to_steps, write_tempo
-from midi2scoretransformer.score_utils import realize_spanners
+from midi2scoretransformer.score_utils import check_music21_can_read, realize_spanners
 
 
 class Downbeat:
@@ -183,6 +183,7 @@ class MultistreamTokenizer:
                 The music21 stream. This is only returned to
                 ensure that the stream is not garbage collected.
         """
+        check_music21_can_read()
         mxl = converter.parse(mxl_path, forceSource=True)
         mxl = realize_spanners(mxl)
         mxl: stream.Score = mxl.expandRepeats()

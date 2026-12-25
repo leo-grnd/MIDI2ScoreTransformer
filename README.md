@@ -8,7 +8,7 @@ Python 3.10 or newer is required. Download or clone this repository, then run in
 pip install .
 ```
 
-This installs what is needed to convert MIDI files, including a [custom version of `music21`](https://github.com/TimFelixBeyer/music21), which fixes tie-stripping and contains various other tweaks. No other program is needed.
+This installs what is needed to convert MIDI files. No other program is needed.
 
 Then download `MIDI2ScoreTF.ckpt` from the ['Releases' section](https://github.com/TimFelixBeyer/MIDI2ScoreTransformer/releases) and place it where you like.
 
@@ -55,6 +55,7 @@ These parts need more packages:
 pip install -r requirements.txt
 ```
 
+- A [custom version of `music21`](https://github.com/TimFelixBeyer/music21) replaces the official one, to read the real scores. It fixes tie-stripping and contains various other tweaks.
 - [`score_transformer`](https://github.com/TimFelixBeyer/ScoreTransformer) is installed for the score similarity metrics.
 - [`muster`](https://github.com/TimFelixBeyer/amtevaluation.github.io) (fixes various memory leak issues of the original version) is compiled during the installation, which needs `sh` and `g++`. On Windows, download it, copy its `muster` folder into the `tools` folder of this repository, then run `pip install ziglang` and `python tools/scoring.py --compile`.
 

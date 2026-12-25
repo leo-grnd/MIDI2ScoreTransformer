@@ -117,7 +117,7 @@ def test_one_part_with_two_staves(write_score):
     assert not voices["1"] & voices["2"]
 
 
-def test_written_score_is_read_back(tmp_path):
+def test_written_score_is_read_back(tmp_path, custom_music21):
     """Writing a score and reading it with the project's own parser gives the same values."""
     from score_utils import postprocess_score
 

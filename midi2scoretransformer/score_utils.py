@@ -11,6 +11,20 @@ from midi2scoretransformer.constants import LD_PATH, MUSESCORE_PATH
 from midi2scoretransformer.notation import Event, lay_out_staff, to_steps
 
 
+def check_music21_can_read() -> None:
+    """Reading sheet music relies on changes that only the custom version of music21 has.
+
+    The official version is enough to write scores.
+    """
+    try:
+        stream.Stream().stripTies(preserveVoices=False)
+    except TypeError:
+        raise ImportError(
+            "Reading and comparing sheet music needs the custom version of music21. "
+            "Install it with `pip install -r requirements.txt`."
+        ) from None
+
+
 def realize_spanners(s):
     to_remove = []
     for sp in s.recurse().getElementsByClass(expressions.TremoloSpanner):
