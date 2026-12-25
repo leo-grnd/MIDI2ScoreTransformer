@@ -414,6 +414,7 @@ class MultistreamTokenizer:
         midi_sequence: List[pretty_midi.Note]|None = None,
         correct: bool = True,
         tempo_map: bool = False,
+        note_values: float = 1,
     ) -> stream.Score:
         """Decode the token streams into a music21 stream. Use `postprocess_score` before saving it.
 
@@ -429,6 +430,8 @@ class MultistreamTokenizer:
             tokens (see `analysis.py`). Use False for tokens that come from a real score.
         tempo_map : bool
             Also write the tempo of each bar, which can be heard but not seen.
+        note_values : float
+            Use 2 to write all notes twice as long, or 0.5 to write them twice as short.
 
         Returns
         -------
@@ -463,6 +466,11 @@ class MultistreamTokenizer:
         times, lines = analysis.read_bars(offset_stream, downbeat_stream)
         if correct:
             lines = analysis.find_bars(times, lines, pitch_stream, duration_stream, grace_stream)
+        if note_values != 1:
+            times, lines, duration_stream = analysis.scale_note_values(
+                note_values, times, lines, pitch_stream, duration_stream, grace_stream
+            )
+        if correct:
             signatures = analysis.find_time_signatures(times, lines, duration_stream, grace_stream)
             keys, alteration = analysis.find_keys(
                 times, lines, pitch_stream, alteration, duration_stream, grace_stream, sharps

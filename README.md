@@ -26,6 +26,7 @@ This writes `song.musicxml` next to the MIDI file. It can be opened with MuseSco
 | `-m`, `--model` | Path to the weights. By default, `MIDI2ScoreTF.ckpt` in the current folder |
 | `--device` | `cpu`, `cuda` or `mps`. By default, `cuda` if there is one, otherwise `cpu` |
 | `--fast` | Read the music once instead of at several speeds: faster, but less accurate |
+| `--note-values double` or `halve` | Write all notes twice as long, or twice as short. The same music can be written in both ways, and only you know which one you prefer |
 | `--tempo-map` | Play each bar of the score at the tempo of the performance, instead of a steady tempo |
 | `--overwrite` | Replace scores that already exist |
 | `-q`, `--quiet` | Do not show the progress |

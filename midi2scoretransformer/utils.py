@@ -67,17 +67,18 @@ def score_similarity_normalized(est, gt, full=False):
 STRETCHES = (1.0, 0.8, 0.85, 0.9, 0.95, 1.05, 1.11, 1.18, 1.25)
 
 
-def quantize_path(path, model, stretches=STRETCHES, tempo_map=False, **kwargs):
+def quantize_path(path, model, stretches=STRETCHES, tempo_map=False, note_values=1, **kwargs):
     """Quantize a midi file at `path` using the model `model`.
     The resulting score should be saved with makeNotation=False.
 
     With `stretches=(1.0,)`, the song is read only once, which is faster but less accurate.
     With `tempo_map`, each bar gets the tempo of the performance, which can be heard but not seen.
+    With `note_values=2`, all notes are written twice as long, and with 0.5 twice as short.
     """
     x = MultistreamTokenizer.tokenize_midi_versions(path, stretches)
     y_hat = infer(x, model, **kwargs)
     played = MultistreamTokenizer.midi_to_list(path)
-    mxl = MultistreamTokenizer.detokenize_mxl(y_hat, played, tempo_map=tempo_map)
+    mxl = MultistreamTokenizer.detokenize_mxl(y_hat, played, tempo_map=tempo_map, note_values=note_values)
     mxl.metadata.title = Path(path).stem
     return postprocess_score(mxl, inPlace=True)
 

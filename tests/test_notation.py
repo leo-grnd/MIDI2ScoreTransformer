@@ -54,6 +54,17 @@ def test_bars_can_be_kept():
     assert {t.ratioString for t in score.recurse().getElementsByClass("TimeSignature")} == {"3/4"}
 
 
+@pytest.mark.parametrize("factor", [2, 0.5])
+def test_note_values(factor):
+    tokens = make_tokens(waltz_or_march(4, 24, 4))
+    scores = [MultistreamTokenizer.detokenize_mxl(tokens, note_values=f) for f in (1, factor)]
+    before, after = (sorted((float(n.offset), n.pitch.midi, float(n.quarterLength)) for n in s.flatten().notes) for s in scores)
+    assert after == [(t * factor, p, d * factor) for t, p, d in before]
+    bars = [len(s.parts[0].getElementsByClass("Measure")) for s in scores]
+    assert bars[1] == bars[0] * factor
+    assert {t.ratioString for t in scores[1].recurse().getElementsByClass("TimeSignature")} == {"4/4"}
+
+
 def test_pickup(write_score):
     bar = (4, [(0, 60, 1), (0, 48, 4), (1, 62, 1), (2, 64, 1), (3, 65, 1)])
     path = write_score(make_tokens([(1, [(0, 67, 1)])] + [bar] * 6))

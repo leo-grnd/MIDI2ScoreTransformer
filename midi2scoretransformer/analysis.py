@@ -291,6 +291,28 @@ def _best_bar_lines(places, strength, target, end):
     return np.append(places[chosen[::-1]], places[chosen[0]] + target[chosen[0]])
 
 
+def scale_note_values(factor, times, lines, pitch, duration, grace):
+    """Write all notes twice as long (`factor` = 2) or twice as short (0.5).
+
+    The bars keep their usual length, so that there are twice as many of them, or half as many.
+    Returns the new times, bar lines and durations.
+    """
+    times, lines, duration = times * factor, lines * factor, duration * factor
+    if factor == 2:
+        # The bars are cut in two, but not a pickup
+        usual = np.median(np.diff(lines)) / 2
+        lengths = np.diff(lines)
+        cut = lengths > usual + 1e-3
+        lines = np.unique(np.concatenate([lines, (lines[:-1] + lengths / 2)[cut]]))
+    elif factor == 0.5 and len(lines) > 4:
+        # The bars are joined two by two. The first one stays alone if the others sound better so.
+        plain = ~grace.astype(bool)
+        strength = downbeat_strength(lines[:-1], times[plain], pitch[plain], duration[plain])
+        first = int(strength[1::2].sum() - strength[0::2].sum() > ODD_BAR_COST)
+        lines = np.unique(np.concatenate([lines[:1], lines[first:-1:2], lines[-1:]]))
+    return times, lines, duration
+
+
 def time_signature(length):
     """Numerator and denominator for a bar of `length` quarters, without looking at the notes."""
     for denominator in (4, 8, 16, 32):

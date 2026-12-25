@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("-m", "--model", type=Path, default=WEIGHTS, help=f"model weights (default: {WEIGHTS} in the current folder)")
     parser.add_argument("--device", help='"cpu", "cuda" or "mps" (default: cuda if there is one, otherwise cpu)')
     parser.add_argument("--fast", action="store_true", help="read the music once instead of at several speeds: faster, but less accurate")
+    parser.add_argument("--note-values", choices=("double", "halve"), help="write all notes twice as long, or twice as short, if the score looks too fast or too slow")
     parser.add_argument("--tempo-map", action="store_true", help="play each bar of the score at the tempo of the performance, instead of a steady tempo")
     parser.add_argument("--overwrite", action="store_true", help="replace scores that already exist")
     parser.add_argument("-q", "--quiet", action="store_true", help="do not show the progress")
@@ -79,6 +80,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(f"The model could not be put on the device {device!r}: {e}")
 
     options = {"verbose": not args.quiet, "tempo_map": args.tempo_map}
+    if args.note_values:
+        options["note_values"] = {"double": 2, "halve": 0.5}[args.note_values]
     if args.fast:
         options["stretches"] = (1.0,)
     failed = 0

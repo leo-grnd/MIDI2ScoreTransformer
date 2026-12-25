@@ -58,6 +58,17 @@ def test_title_and_tempo(run, tmp_path):
     assert marks[()] == 1 <= marks[("--tempo-map",)]
 
 
+def test_note_values_option(run, tmp_path):
+    song = write_midi(tmp_path / "song.mid")
+    total = {}
+    for option in ((), ("--note-values", "double"), ("--note-values", "halve")):
+        run(song, "-q", "--fast", "--overwrite", *option)
+        lengths = [n["length"] for m in read_measures(tmp_path / "song.musicxml") for n in m["notes"] if n["step"]]
+        total[option[1:]] = sum(lengths)
+    assert total[("double",)] == pytest.approx(2 * total[()], rel=1e-3)
+    assert total[("halve",)] == pytest.approx(total[()] / 2, rel=1e-3)
+
+
 def test_a_damaged_file_does_not_stop_the_others(run, tmp_path, capsys):
     (tmp_path / "broken.mid").write_bytes(b"this is not a MIDI file")
     files = [tmp_path / "broken.mid", write_midi(tmp_path / "empty.mid", 0), write_midi(tmp_path / "drums.mid", 5, True)]
