@@ -14,6 +14,10 @@ STREAMS = (
     "grace", "trill", "staccato", "voice", "stem", "hand",
 )
 
+# Values that tell how sure the model is of what it writes. The others matter less for the
+# rhythm, or are often a matter of taste, such as the direction of stems.
+CONFIDENCE_STREAMS = ("offset", "downbeat", "duration", "pitch")
+
 # Accidentals that can not be written for each pitch class, among:
 # 0: double-flat, 1: flat, 2: natural, 3: sharp, 4: double-sharp, 5: none, 6: unknown
 _IMPOSSIBLE_ACCIDENTALS = {
@@ -97,13 +101,16 @@ class BaseModel(nn.Module):
         )
 
     @torch.no_grad()
-    def generate(self, x, y=None, max_length=512, temperature=1.0, top_k=1, kv_cache=False, stop=None) -> dict[str, torch.Tensor]:
+    def generate(self, x, y=None, max_length=512, temperature=1.0, top_k=1, kv_cache=False, stop=None, return_confidence=False) -> dict[str, torch.Tensor]:
         """Generate a sequence of tokens from the model.
         If y with T timesteps is provided, only max_length - T tokens will be generated.
         The first T tokens will be y_hist.
 
         If `stop` is given, the generation ends earlier than max_length: once all notes of x
         are over and the model has written `stop` absent notes in a row.
+
+        If `return_confidence` is set, also returns the log-probability that the model gives to
+        what it wrote for the notes of x, for each song of the batch.
         """
         B = x["pitch"].shape[0]
         device = x["pitch"].device
@@ -144,6 +151,7 @@ class BaseModel(nn.Module):
         first = y["pad"].shape[1] - 1
         end = x["pad"].sum(1)
         absent = torch.zeros_like(end)
+        confidence = torch.zeros(B, device=device)
         for i in range(first, max_length):
             if decoder is not None:
                 if note is None:
@@ -171,6 +179,8 @@ class BaseModel(nn.Module):
                 logits = {k: v[:, -1, :] for k, v in y_pred.items()}
             note = self._choose_note(logits, previous_offset, temperature, top_k)
             notes.append(note)
+            if return_confidence:
+                confidence += self._confidence(logits, note) * (i < end)
             # An absent note has no offset, which counts as 0
             previous_offset = note["offset"] * note["pad"]
             if stop is not None:
@@ -183,7 +193,14 @@ class BaseModel(nn.Module):
         # Remove the <start> token
         y = {k: v[:, 1:] for k, v in y.items()}
         y["pad"] = y["pad"].unsqueeze(-1).float()
-        return y
+        return (y, confidence) if return_confidence else y
+
+    @staticmethod
+    def _confidence(logits, note) -> torch.Tensor:
+        """Log-probability of a chosen note, of shape (B,)"""
+        values = sum(logits[k].log_softmax(-1).gather(1, note[k][:, None])[:, 0] for k in CONFIDENCE_STREAMS)
+        pad = logits["pad"][:, 0]
+        return torch.where(note["pad"] > 0, F.logsigmoid(pad) + values, F.logsigmoid(-pad))
 
     @staticmethod
     def _append(y, notes, classes) -> dict[str, torch.Tensor]:

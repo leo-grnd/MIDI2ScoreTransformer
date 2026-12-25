@@ -138,10 +138,28 @@ class MultistreamTokenizer:
         Dict[str, torch.Tensor]
             A dict of tensors that represent token streams.
         """
+        return MultistreamTokenizer.tokenize_midi_versions(midi_path, (1.0,))[0]
+
+    @staticmethod
+    def tokenize_midi_versions(midi_path, stretches) -> List[Dict[str, torch.Tensor]]:
+        """Like `tokenize_midi`, for several versions of the song at different speeds.
+
+        Parameters
+        ----------
+        midi_path : str
+            Path to the midi file.
+        stretches : Iterable[float]
+            For each version, the factor applied to all times. The music is slower if it is
+            larger than 1.
+        """
         midi_streams = MultistreamTokenizer.parse_midi(midi_path)
         if len(midi_streams["pitch"]) == 0:
             raise ValueError(f"{midi_path} contains no notes (drum tracks are ignored)")
-        return MultistreamTokenizer.bucket_midi(midi_streams)
+        versions = []
+        for stretch in stretches:
+            times = {k: midi_streams[k] * stretch for k in ("onset", "duration")}
+            versions.append(MultistreamTokenizer.bucket_midi({**midi_streams, **times}))
+        return versions
 
     @staticmethod
     def mxl_to_list(mxl_path: str) -> tuple[List[note.Note], stream.Score]:

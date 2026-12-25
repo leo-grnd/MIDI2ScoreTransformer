@@ -31,7 +31,7 @@ def output_paths(inputs: list[Path], output: Path | None) -> list[Path]:
 
 
 def convert_file(midi_path, output_path, model, **kwargs) -> None:
-    """Write the score of a MIDI file. `kwargs` are given to `utils.infer`."""
+    """Write the score of a MIDI file. `kwargs` are given to `utils.quantize_path`."""
     from midi2scoretransformer.utils import quantize_path
 
     score = quantize_path(str(midi_path), model, **kwargs)
@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("-o", "--output", type=Path, help="file to write, or folder if there are several MIDI files")
     parser.add_argument("-m", "--model", type=Path, default=WEIGHTS, help=f"model weights (default: {WEIGHTS} in the current folder)")
     parser.add_argument("--device", help='"cpu", "cuda" or "mps" (default: cuda if there is one, otherwise cpu)')
+    parser.add_argument("--fast", action="store_true", help="read the music once instead of at several speeds: faster, but less accurate")
     parser.add_argument("--overwrite", action="store_true", help="replace scores that already exist")
     parser.add_argument("-q", "--quiet", action="store_true", help="do not show the progress")
     args = parser.parse_args(argv)
@@ -76,10 +77,13 @@ def main(argv: list[str] | None = None) -> None:
     except (RuntimeError, AssertionError) as e:
         sys.exit(f"The model could not be put on the device {device!r}: {e}")
 
+    options = {"verbose": not args.quiet}
+    if args.fast:
+        options["stretches"] = (1.0,)
     failed = 0
     for midi_path, output_path in zip(args.midi, outputs):
         try:
-            convert_file(midi_path, output_path, model, verbose=not args.quiet)
+            convert_file(midi_path, output_path, model, **options)
         except Exception as e:  # a damaged file must not stop the other ones
             failed += 1
             print(f"{midi_path} could not be converted: {e or type(e).__name__}", file=sys.stderr)

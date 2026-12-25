@@ -12,7 +12,7 @@ from tqdm import tqdm
 from midi2scoretransformer.dataset import ASAPDataset
 from midi2scoretransformer.models.roformer import Roformer
 from midi2scoretransformer.tokenizer import MultistreamTokenizer
-from midi2scoretransformer.utils import eval, infer, pad_batch
+from midi2scoretransformer.utils import STRETCHES, eval, infer, pad_batch
 
 device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
@@ -20,11 +20,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument("--split", type=str)
     parser.add_argument("--model", type=str, default=None)
-    parser.add_argument("--fast_eval", action="store_true")
+    parser.add_argument("--fast_eval", action="store_true", help="read each song once, as in the paper, instead of at several speeds")
     args = parser.parse_args()
 
     q = ASAPDataset("./data/", args.split)
-    batch_size = 16
+    stretches = (1.0,) if args.fast_eval else STRETCHES
+    batch_size = 16 if args.fast_eval else 4  # each song is read several times
     overlap = 64
     paths = []
     for i in range(len(q.metadata)):
@@ -40,9 +41,9 @@ if __name__ == '__main__':
     inputs = []
     lengths = []
     for midi, gt_mxl in tqdm(paths):
-        x = MultistreamTokenizer.tokenize_midi(midi)
-        inputs.append({k: v.unsqueeze(0).to(device) for k, v in x.items()})
-        lengths.append(x["pitch"].shape[0])
+        versions = MultistreamTokenizer.tokenize_midi_versions(midi, stretches)
+        inputs.append([{k: v.unsqueeze(0).to(device) for k, v in x.items()} for x in versions])
+        lengths.append(versions[0]["pitch"].shape[0])
 
     # Sort everything by length
     sorted_data = sorted(zip(lengths, inputs, paths), key=lambda x: x[0])
@@ -56,7 +57,7 @@ if __name__ == '__main__':
     # First run everything through the model (batched)
     y_full = None
     for i in tqdm(range(0, len(inputs), batch_size)):
-        x = pad_batch(inputs[i : i + batch_size])
+        x = [pad_batch(list(songs)) for songs in zip(*inputs[i : i + batch_size])]
         y_hat = infer(x, model, overlap=overlap, chunk=512, kv_cache=True)
         if y_full is None:
             y_full = y_hat

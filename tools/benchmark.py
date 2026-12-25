@@ -5,6 +5,7 @@
 
 Each run has its own process, and the versions take turns so that heat and other programs
 affect them equally. The fastest run counts. Refuses to run on battery (`pip install psutil`).
+With `--fast`, the music is read once, like with the option of the same name of `midi2score`.
 """
 import argparse
 import json
@@ -44,7 +45,7 @@ def on_battery():
         return False
 
 
-def measure(midi, package, model_path, threads):
+def measure(midi, package, model_path, threads, fast):
     """Runs in its own process and prints one line of JSON."""
     use_package(package)
     import warnings
@@ -53,8 +54,8 @@ def measure(midi, package, model_path, threads):
     import torch
     from predict import load_model
     from score_utils import postprocess_score
+    import utils
     from tokenizer import MultistreamTokenizer
-    from utils import infer
 
     if threads:
         torch.set_num_threads(threads)
@@ -68,16 +69,21 @@ def measure(midi, package, model_path, threads):
 
     model = load_model(model_path)
     lap(STEPS[0])
-    x = MultistreamTokenizer.tokenize_midi(midi)
+    # Old versions of the code read the music once
+    stretches = (1.0,) if fast else getattr(utils, "STRETCHES", (1.0,))
+    if len(stretches) > 1:
+        x = MultistreamTokenizer.tokenize_midi_versions(midi, stretches)
+    else:
+        x = [MultistreamTokenizer.tokenize_midi(midi)]
     lap(STEPS[1])
-    y = infer(x, model, verbose=False)
+    y = utils.infer(x if len(x) > 1 else x[0], model, verbose=False)
     lap(STEPS[2])
     score = postprocess_score(MultistreamTokenizer.detokenize_mxl(y))
     lap(STEPS[3])
     with tempfile.TemporaryDirectory() as tmp:
         score.write("musicxml", f"{tmp}/score.musicxml", makeNotation=False)
     lap(STEPS[4])
-    print(json.dumps({"times": times, "memory": peak_memory(), "notes": len(x["pitch"]), "threads": torch.get_num_threads()}))
+    print(json.dumps({"times": times, "memory": peak_memory(), "notes": len(x[0]["pitch"]), "threads": torch.get_num_threads()}))
 
 
 def main():
@@ -87,10 +93,11 @@ def main():
     parser.add_argument("--model", default=str(WEIGHTS))
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--fast", action="store_true")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
-        return measure(args.midi, args.package[0], args.model, args.threads)
+        return measure(args.midi, args.package[0], args.model, args.threads, args.fast)
     if on_battery():
         sys.exit("The computer runs on battery, so the times would not be comparable. Plug it in first.")
 
@@ -98,7 +105,7 @@ def main():
     for _ in range(args.repeat):
         for package in args.package:
             command = [sys.executable, "-W", "ignore", __file__, args.midi, "--worker", "--package", package]
-            command += ["--model", args.model, "--threads", str(args.threads)]
+            command += ["--model", args.model, "--threads", str(args.threads)] + ["--fast"] * args.fast
             out = subprocess.run(command, capture_output=True, text=True)
             if out.returncode:
                 sys.exit(out.stderr)

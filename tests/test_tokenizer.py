@@ -34,6 +34,23 @@ def test_midi_notes_are_sorted_and_encoded(tmp_path):
     assert {k: v.shape[1] for k, v in x.items() if k != "pad"} == {"onset": 200, "duration": 200, "pitch": 128, "velocity": 8}
 
 
+def test_stretched_midi(tmp_path):
+    midi = pretty_midi.PrettyMIDI()
+    piano = pretty_midi.Instrument(0)
+    piano.notes = [pretty_midi.Note(80, 60, 0.0, 0.5), pretty_midi.Note(80, 64, 1.0, 2.0)]
+    midi.instruments.append(piano)
+    for name, factor in (("normal", 1), ("slow", 1.5)):
+        for n in piano.notes:
+            n.start, n.end = n.start * factor, n.end * factor
+        midi.write(str(tmp_path / f"{name}.mid"))
+    x, slow = (MultistreamTokenizer.tokenize_midi(str(tmp_path / f"{name}.mid")) for name in ("normal", "slow"))
+    same, stretched = MultistreamTokenizer.tokenize_midi_versions(str(tmp_path / "normal.mid"), (1.0, 1.5))
+    for k in x:
+        assert torch.equal(stretched[k].argmax(-1), slow[k].argmax(-1)), k
+        assert torch.equal(same[k], x[k]), k
+    assert not torch.equal(stretched["onset"], x["onset"])
+
+
 def test_absent_notes_are_not_written():
     tokens = make_tokens([(4, [(0, 60, 1), (1, 62, 1), (2, 64, 1)])])
     tokens["pad"][1] = 0

@@ -102,6 +102,56 @@ def test_batch_gives_the_same_notes(tiny_model, performance, monkeypatch, shortc
         assert same({k: v[i, :n] for k, v in batch.items()}, {k: v[:n] for k, v in alone.items()})
 
 
+def test_confidence_is_the_probability_of_what_was_written(tiny_model, performance):
+    from midi2scoretransformer.models.model import CONFIDENCE_STREAMS
+
+    x = pad_batch([{k: v[None] for k, v in performance(n, n).items()} for n in (20, 13)])
+    y, confidence = tiny_model.generate(x, max_length=20, kv_cache=True, return_confidence=True)
+    given = {k: v if k != "pad" else v[..., 0].long() for k, v in y.items()}
+    start = {k: torch.cat([torch.zeros_like(v[:, :1]), v[:, :-1]], dim=1) for k, v in given.items()}
+    logits = tiny_model.forward_dec({k: torch.roll(v, -1, 1) for k, v in start.items()}, tiny_model.forward_enc(x, x["pad"]), x["pad"])
+    for song, length in enumerate((20, 13)):  # notes after the end do not count
+        expected = 0
+        for t in range(length):
+            present = given["pad"][song, t] == 1
+            pad = logits["pad"][song, t, 0]
+            expected += torch.nn.functional.logsigmoid(pad if present else -pad)
+            for k in CONFIDENCE_STREAMS if present else ():
+                expected += logits[k][song, t].log_softmax(-1)[given[k][song, t].argmax()]
+        assert confidence[song] == pytest.approx(float(expected), abs=1e-3)
+
+
+def test_the_surest_reading_of_each_chunk_is_kept(tiny_model, performance, monkeypatch):
+    # Two songs in three versions. The confidence is replaced by known values.
+    versions = [pad_batch([{k: v[None] for k, v in performance(n, seed).items()} for n in (50, 20)]) for seed in (1, 2, 3)]
+    table = [[0.0, 5.0, 9.0, 1.0, 3.0, 2.0], [-1.0, -3.0, -2.0]]  # by version, then by song that is not over
+    calls, generate = [], type(tiny_model).generate
+
+    def fake(self, x, **options):
+        y, confidence = generate(self, x, **options)
+        calls.append((y, options.get("y")))
+        assert len(confidence) == len(table[len(calls) - 1])
+        return y, torch.tensor(table[len(calls) - 1])
+
+    monkeypatch.setattr(type(tiny_model), "generate", fake)
+    y = infer(versions, tiny_model, chunk=32, overlap=8, verbose=False)
+    first, second = calls[0][0], calls[1][0]
+    assert torch.equal(y["pitch"][0, :32], first["pitch"][2])  # version 1 of song 0
+    assert torch.equal(y["pitch"][1, :20], first["pitch"][1, :20])  # version 0 of song 1
+    assert torch.equal(y["pitch"][0, 32:50], second["pitch"][0, 8:26])  # version 0 of song 0
+    assert not y["pad"][1, 32:].any()  # song 1 is over
+    # All versions continue after the reading that was kept
+    for version in range(3):
+        assert torch.equal(calls[1][1]["pitch"][version], first["pitch"][2, -8:])
+
+
+def test_equal_versions_change_nothing(tiny_model, performance):
+    x = performance(60)
+    once = infer(x, tiny_model, chunk=32, overlap=8, verbose=False)
+    thrice = infer([x, x, x], tiny_model, chunk=32, overlap=8, verbose=False)
+    assert same(once, thrice)
+
+
 class Script:
     """A model that writes a known series of present (1) and absent (0) notes."""
 

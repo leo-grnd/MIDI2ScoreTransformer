@@ -36,6 +36,17 @@ def test_one_file(run, tmp_path, capsys):
     assert capsys.readouterr().out == ""
 
 
+def test_fast_option_reads_once(run, tmp_path, monkeypatch):
+    from midi2scoretransformer import utils
+
+    versions, infer = [], utils.infer
+    monkeypatch.setattr(utils, "infer", lambda x, *a, **k: versions.append(len(x)) or infer(x, *a, **k))
+    song = write_midi(tmp_path / "song.mid")
+    run(song, "-q")
+    run(song, "-q", "--fast", "--overwrite")
+    assert versions == [len(utils.STRETCHES), 1] and utils.STRETCHES[0] == 1
+
+
 def test_a_damaged_file_does_not_stop_the_others(run, tmp_path, capsys):
     (tmp_path / "broken.mid").write_bytes(b"this is not a MIDI file")
     files = [tmp_path / "broken.mid", write_midi(tmp_path / "empty.mid", 0), write_midi(tmp_path / "drums.mid", 5, True)]

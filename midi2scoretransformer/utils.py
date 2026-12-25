@@ -61,11 +61,18 @@ def score_similarity_normalized(est, gt, full=False):
 
 
 
-def quantize_path(path, model, **kwargs):
+# A song is read at several speeds, and the best reading is kept for each chunk. These factors
+# are applied to all times. The model was trained on songs stretched by 0.8 to 1.2.
+STRETCHES = (1.0, 0.8, 0.85, 0.9, 0.95, 1.05, 1.11, 1.18, 1.25)
+
+
+def quantize_path(path, model, stretches=STRETCHES, **kwargs):
     """Quantize a midi file at `path` using the model `model`.
     The resulting score should be saved with makeNotation=False.
+
+    With `stretches=(1.0,)`, the song is read only once, which is faster but less accurate.
     """
-    x = MultistreamTokenizer.tokenize_midi(path)
+    x = MultistreamTokenizer.tokenize_midi_versions(path, stretches)
     y_hat = infer(x, model, **kwargs)
     mxl = MultistreamTokenizer.detokenize_mxl(y_hat)
     mxl = postprocess_score(mxl)
@@ -82,42 +89,53 @@ def infer(x, model, overlap=64, chunk=512, verbose=True, kv_cache=True) -> dict[
 
     The song is cut into chunks of `chunk` notes. Each one sees the last `overlap` notes of the
     previous one. The result can be a few notes longer than the song.
+
+    `x` can also be a list of versions of the same songs, for example at different speeds. All
+    versions of a chunk are read after the same previous notes, and the reading of which the
+    model is most sure is kept. The model is almost certain of what follows its own choices,
+    so a wrong choice at the start of a chunk only shows by comparison with another reading.
     """
-    single_example = x['pitch'].ndim == 2
+    versions = x if isinstance(x, (list, tuple)) else [x]
+    single_example = versions[0]['pitch'].ndim == 2
     if single_example:
-        x = {k: v.unsqueeze(0) for k, v in x.items()}
-    x = {k: v.to(model.device) for k, v in x.items()}
+        versions = [{k: v.unsqueeze(0) for k, v in x.items()} for x in versions]
+    versions = [{k: v.to(model.device) for k, v in x.items()} for x in versions]
     if chunk <= overlap:
         raise ValueError("`chunk` must be greater than `overlap`.")
     y_full = None
-    lengths = x['pad'].sum(1)
-    for i in range(0, max(x['pitch'].shape[1] - overlap, 1), chunk - overlap):
+    lengths = versions[0]['pad'].sum(1)
+    total = versions[0]['pitch'].shape[1]
+    for i in range(0, max(total - overlap, 1), chunk - overlap):
         if verbose:
-            print("Infer", i, "/", x['pitch'].shape[1], end='\r')
+            print("Infer", i, "/", total, end='\r')
         # The shorter songs of a batch may be over
         rows = torch.nonzero(lengths > (i + overlap if i > 0 else -1))[:, 0]
         end = i + min(chunk, int(lengths[rows].max()) - i)
-        x_chunk = {k: v[rows, i:end] for k, v in x.items()}
+        # All songs in the first version, then all songs in the second one, and so on
+        x_chunk = {k: torch.cat([x[k][rows, i:end] for x in versions]) for k in versions[0]}
+        options = dict(top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END, return_confidence=True)
         if i == 0 or overlap == 0:  # No context required
-            y_hat = model.generate(x=x_chunk, top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END)
+            y_hat, confidence = model.generate(x=x_chunk, **options)
         else:
             # Keep the last 'overlap' notes of the previous chunk as context
             y_hat_prev = {k: v[rows, -overlap:] if k != 'pad' else v[rows, -overlap:, 0] for k, v in y_full.items()}
+            y_hat_prev = {k: torch.cat([v] * len(versions)) for k, v in y_hat_prev.items()}
             # 16-bit numbers only pay off on a GPU. On a CPU they are slower and less accurate.
             with torch.autocast("cuda") if model.device.type == "cuda" else contextlib.nullcontext():
-                y_hat = model.generate(x=x_chunk, y=y_hat_prev, top_k=1, max_length=chunk, kv_cache=kv_cache, stop=ABSENT_NOTES_AT_END)
+                y_hat, confidence = model.generate(x=x_chunk, y=y_hat_prev, **options)
             y_hat = {k: v[:, overlap:] for k, v in y_hat.items()}
+        best = confidence.view(len(versions), len(rows)).argmax(0)
+        chosen = best * len(rows) + torch.arange(len(rows), device=best.device)
 
-        if len(rows) < len(lengths):  # songs that are over get absent notes
-            y_all = {k: v.new_zeros((len(lengths), *v.shape[1:])) for k, v in y_hat.items()}
-            for k, v in y_hat.items():
-                y_all[k][rows] = v
-            y_hat = y_all
+        # The songs that are over get absent notes
+        y_best = {k: v.new_zeros((len(lengths), *v.shape[1:])) for k, v in y_hat.items()}
+        for k, v in y_hat.items():
+            y_best[k][rows] = v[chosen]
         if y_full is None:
-            y_full = y_hat
+            y_full = y_best
         else:
             for k in y_full:
-                y_full[k] = torch.cat((y_full[k], y_hat[k]), dim=1)
+                y_full[k] = torch.cat((y_full[k], y_best[k]), dim=1)
     if single_example:
         y_full = {k: v[0].cpu() for k, v in y_full.items()}
     else:
